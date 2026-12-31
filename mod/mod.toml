@@ -1,0 +1,66 @@
+name = "Staff"
+version = "0.1.0"
+author = "Phelms215"
+description = "What you order comes by truck: it drives in from the edge of the map, tips or unloads at your flag and leaves. Or fetch it yourself. Hire drivers for your dump trucks."
+loader = "4.0"
+events = ["tick"]
+
+[[setting]]
+name = "deliveries come by truck"
+default = "yes"
+help = "no: what you order in Economy comes as it did before, without a truck."
+
+[[setting]]
+name = "I pick orders up myself"
+default = "no"
+help = "yes: orders wait where trucks come in, at the blue flag, until you fetch them."
+
+[[setting]]
+name = "delivery flag"
+default = "F4"
+help = "Puts the green flag where you stand. Goods and machines are brought there."
+
+[[setting]]
+name = "gate flag"
+default = "none"
+help = "Puts the blue flag where you stand. Trucks come in there. Without it they find a place at the edge of the map by themselves. There is a button for it on the hiring site too."
+
+[[setting]]
+name = "loading flag"
+default = "none"
+help = "Puts the yellow flag where you stand. Hired drivers wait there to be loaded. There is a button for it on the hiring site too."
+
+[[setting]]
+name = "tipping flag"
+default = "none"
+help = "Puts the red flag where you stand. Hired drivers tip there. There is a button for it on the hiring site too."
+
+[[setting]]
+name = "load up"
+default = "F11"
+help = "At the blue flag: loads the order you fetch yourself."
+
+[[setting]]
+name = "test delivery"
+default = "none"
+help = "Sends a truck to the green flag with the test order. It costs nothing. There is a button for it on the hiring site too."
+
+[[setting]]
+name = "test order"
+default = "gravel 10"
+help = "What the test brings. A material with its m3, as gravel 10, or the game's name for a thing or a machine, as pipe or excavator."
+
+[[setting]]
+name = "stop all trucks"
+default = "none"
+help = "Calls off all deliveries and stops the hired drivers. What was ordered comes without a truck then. There is a button for it on the hiring site too."
+
+[[setting]]
+name = "show the flags"
+default = "yes"
+help = "no: the flags are not drawn. They still count."
+
+[[setting]]
+name = "write what the trucks do into the log"
+default = "no"
+help = "yes: a line for each truck every second, for finding faults."

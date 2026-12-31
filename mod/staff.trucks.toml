@@ -1,0 +1,100 @@
+# The trucks Staff knows. Another mod adds its own in a file named <mod>.trucks.toml in its folder; an entry for the same item replaces the one here.
+#
+#   item      the game's name for it
+#   brings    goods, loose, machine. Left out: nobody sends it, but one that was ordered drives in by itself
+#   holds     m3 of loose material in one go         tons      goods, in one go
+#   width, nose, tail   in meters. Nose and tail count from the place the game gives for the machine
+#   turns     the radius of its tightest turn, in meters
+#   fast      km/h it is driven with at most         climbs, leans   the steepest it goes up, and stands across, in %
+#   tracks    true: steered by its tracks
+#   load      where goods lie on it: left, up, forward, in meters
+#   gas, steer, brake, tip, tailgate    the names of its controls in the item's file. Only for machines of mods; the game's own have none
+
+[[truck]]
+item = "truck"
+title = "Pickup"
+brings = ["goods"]
+tons = 1
+width = 2.1
+nose = 3.0
+tail = 3.2
+turns = 7.5
+fast = 30
+climbs = 32
+leans = 20
+load = [0, 0.75, -1.7]
+
+[[truck]]
+item = "hooklift"
+title = "Hooklift truck"
+brings = ["goods"]
+tons = 14
+width = 2.7
+nose = 4.8
+tail = 4.8
+turns = 10
+fast = 25
+climbs = 25
+leans = 15
+load = [0, 1.3, -1.6]
+
+[[truck]]
+item = "hauler"
+title = "Dump truck"
+brings = ["loose"]
+holds = 14
+width = 3.0
+nose = 4.5
+tail = 6.2
+turns = 9
+fast = 25
+climbs = 28
+leans = 15
+
+# These are not sent with anything. When one is ordered, a driver of the dealer's brings it in on its own wheels or tracks
+[[truck]]
+item = "bandvagn"
+title = "Bandvagn"
+width = 2.2
+nose = 3.6
+tail = 3.8
+turns = 9
+fast = 20
+
+[[truck]]
+item = "large_loader"
+title = "Large loader"
+width = 3.4
+nose = 5.4
+tail = 4.2
+turns = 9
+fast = 18
+
+[[truck]]
+item = "compactor"
+title = "Compactor"
+width = 2.5
+nose = 3.4
+tail = 3.4
+turns = 8
+fast = 9
+
+[[truck]]
+item = "excavator"
+title = "Excavator"
+width = 3.4
+nose = 7
+tail = 3.6
+turns = 5
+fast = 5
+tracks = true
+
+[[truck]]
+item = "dozer"
+title = "Dozer"
+width = 4.2
+nose = 4.4
+tail = 4.2
+turns = 6
+fast = 8
+tracks = true

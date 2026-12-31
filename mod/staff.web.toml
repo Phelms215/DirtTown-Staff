@@ -1,0 +1,18 @@
+# Only for the bookmark: Economy puts sites from these files in the bookmark bar, and the mod itself draws the page. A shop that sells nothing is not
+# listed on Diggle, so the site does not stand there twice. The name is also in src/core.h.
+[[site]]
+address = "linkeddig.dirt"
+title = "LinkedDig"
+slogan = "Drivers for hire, and what your trucks are up to"
+kind = "shop"
+sells = ["staff_nothing"]
+page = "#eef2f6"
+panel = "#ffffff"
+ink = "#1c2733"
+muted = "#66758a"
+accent = "#c2571a"
+on_accent = "#ffffff"
+head = "#22384f"
+on_head = "#ffb27a"
+round = 8
+bookmark = true

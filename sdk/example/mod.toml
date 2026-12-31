@@ -1,0 +1,11 @@
+name = "Staff SDK example"
+version = "0.1.0"
+author = "Phelms215"
+description = "Alt+Y has 5 m3 of gravel brought to where you stand."
+loader = "4.0"
+events = ["tick"]
+
+[[setting]]
+name = "gravel, please"
+default = "Alt+Y"
+help = "Sends for it."
