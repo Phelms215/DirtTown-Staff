@@ -47,6 +47,31 @@ Tipper::Now Tipper::Step(double dt, Truck t, const Rig& rig, const road::State& 
 }
 
 // ---- the delivery
+std::vector<size_t> Together(const std::vector<Lot>& waits, double tons) {
+    std::vector<size_t> on;
+    if (waits.empty()) return on;
+    on.push_back(0);
+    double has = waits[0].tons;
+    for (size_t i = 1; !waits[0].alone && i < waits.size() && on.size() < MOST_ON; i++) {
+        const Lot& w = waits[i];
+        if (w.alone || has + w.tons > tons || std::hypot(w.x - waits[0].x, w.z - waits[0].z) > 15) continue;
+        has += w.tons; on.push_back(i);
+    }
+    return on;
+}
+static std::string And(const std::string& title, size_t more) { return more ? title + " and " + std::to_string(more) + " more" : title; }
+std::string Trip::Title() const { return And(order.title, more.size()); }
+void Trip::NextOne() { order = std::move(more.front()); more.erase(more.begin()); tries = 1; clock = 0; }
+bool Trip::Cancel(Yard& yard, uint32_t id) {
+    const auto i = std::find_if(more.begin(), more.end(), [&](const Order& o) { return o.id == id; });
+    if (i != more.end()) { const Order o = *i; more.erase(i); yard.GiveBack(o); return true; }
+    if (order.id != id) return false;
+    if (more.empty()) { Cancel(yard); return true; }
+    const Order o = order;
+    NextOne();
+    yard.GiveBack(o);
+    return true;
+}
 Trip::Trip(int id, Order o, Rig r, double seconds) : who(id), order(std::move(o)), rig(std::move(r)), wait(seconds) {}
 road::Goal Trip::Goal() const {
     if (order.sort == LOOSE) return { order.at[0], order.at[1], 0, 1.8, true };
@@ -69,8 +94,10 @@ void Trip::Settle(Yard& yard, const std::string& why) {
     settled = true;
     if (carries > 0 && order.sort == LOOSE && truck && yard.There(truck)) yard.Fill(truck, order.item, 0);      // or it would be there twice
     carries = 0;
-    if (!why.empty()) yard.Say(order.title + ": " + why + ". It is set down without the truck");
+    if (!why.empty()) yard.Say(Title() + ": " + why + (more.empty() ? ". It is" : ". They are") + " set down without the truck");
     yard.GiveBack(order);
+    for (const Order& o : more) yard.GiveBack(o);
+    more.clear();
 }
 void Trip::End(Yard& yard) { (void)yard; phase = OVER; truck = 0; pilot.Stop(); }
 void Trip::Leave(Yard& yard) {
@@ -156,9 +183,16 @@ void Trip::Step(double dt, Yard& yard) {
     if (phase == TIP && order.sort == GOODS) {                     // set down at the flag
         yard.Drive(truck, rig, in);
         if (clock < tries) return;
-        if (yard.Drop(order, order.at[0], order.at[1], s.yaw)) { settled = true; carries = 0; yard.Say(order.title + " delivered"); }
-        else if (++tries <= TRIES) return;
-        else Settle(yard, "there was no room at the flag");
+        const bool down = yard.Drop(order, order.at[0], order.at[1], s.yaw);
+        if (!down && ++tries <= TRIES) return;
+        if (down && !brought++) first = order.title;
+        if (!more.empty()) {                                       // the next thing, a second later
+            if (!down) { yard.Say(order.title + ": there was no room at the flag. It is set down without the truck"); yard.GiveBack(order); }
+            NextOne();
+            return;
+        }
+        if (down) { settled = true; carries = 0; } else Settle(yard, "there was no room at the flag");
+        if (brought) yard.Say(And(first, (size_t)brought - 1) + " delivered");
         Leave(yard);
         return;
     }

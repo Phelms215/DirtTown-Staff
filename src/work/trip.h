@@ -12,6 +12,10 @@ struct Order {
     double left = 1;                                               // m3 still to come, for loose material
     double at[2] = {};                                             // where it is to go
 };
+// Goods that were ordered together come together. Which of those that wait go along with the first one, itself among them: as much as one truck takes
+struct Lot { double tons, x, z; bool alone; };                     // alone: a trailer, or another thing that fills a truck
+constexpr size_t MOST_ON = 16;                                     // things on one truck, however light
+std::vector<size_t> Together(const std::vector<Lot>& waits, double tons);
 using Truck = uint64_t;                                            // which machine. 0: none
 
 // What a delivery asks of the game. test/trip.cpp has one that is made up
@@ -53,8 +57,12 @@ public:
     Trip(int who, Order order, Rig rig, double wait);
     void Mark(bool marked, double x, double z) { gate_marked = marked; gate_x = x; gate_z = z; }
     void Step(double dt, Yard& yard);
+    void Add(Order o) { more.push_back(std::move(o)); }            // before it starts: more goods on the same truck, for the same place
     void Cancel(Yard& yard);                                       // the player called it off: what is left is given back, and the truck leaves
+    bool Cancel(Yard& yard, uint32_t id);                          // one order of it. false: it does not carry that one
     const Order& What() const { return order; }
+    const std::vector<Order>& More() const { return more; }        // what else is on it. One after the other becomes What()
+    std::string Title() const;                                     // "Cement and 4 more"
     const Rig& With() const { return rig; }
     const road::Pose* Gate() const { return known ? &gate : nullptr; }
     Phase phase = WAIT;
@@ -69,7 +77,8 @@ private:
     void Leave(Yard& yard);
     void End(Yard& yard);
     road::Goal Goal() const;
-    Order order; Rig rig;
+    void NextOne();
+    Order order; std::vector<Order> more; Rig rig; int brought = 0; std::string first;
     double wait = 0, clock = 0, gone_all = 0; int fills = 0;
     bool gate_marked = false, asked = false, known = false, own = false, waits = false; int tries = 0; double gate_x = 0, gate_z = 0;      // known: where it comes in. own: it is a machine that was ordered, and stays
     road::Pose gate;

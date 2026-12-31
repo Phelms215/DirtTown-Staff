@@ -25,3 +25,11 @@ for y in (.2, .8):
     for z in (-.555, .555): p.box((0, y, z), (.54, .05, .012), dark)
     for x in (-.555, .555): p.box((x, y, 0), (.012, .05, .54), dark)
 write_mesh(f'{sys.argv[1]}/staff_crate.mesh', [p])
+# the flat deck a hooklift truck carries: its front edge at z = 0, its floor .26 up
+p = Part('body'); L = 5.3; steel, edge, boards = (52, 58, 66), (196, 62, 48), (150, 116, 78)
+for x in (-.42, .42): p.box((x, .06, -L / 2), (.06, .12, L / 2 - .02), steel)
+for i in range(8): p.box((0, .15, -.2 - i * (L - .4) / 7), (1.18, .035, .05), steel)
+for i in range(9): p.box((-1.04 + i * .26, .225, -L / 2), (.122, .035, L / 2 - .05), boards)
+for x in (-1.24, 1.24): p.box((x, .19, -L / 2), (.05, .08, L / 2), edge)
+for z in (-.03, -L + .03): p.box((0, .19, z), (1.19, .08, .03), edge)
+write_mesh(f'{sys.argv[1]}/staff_deck.mesh', [p])

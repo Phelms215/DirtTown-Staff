@@ -1,5 +1,5 @@
 name = "Staff"
-version = "0.1.0"
+version = "0.1.1"
 author = "Phelms215"
 description = "What you order comes by truck: it drives in from the edge of the map, tips or unloads at your flag and leaves. Or fetch it yourself. Hire drivers for your dump trucks."
 loader = "4.0"

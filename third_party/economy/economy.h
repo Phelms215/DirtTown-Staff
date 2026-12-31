@@ -19,7 +19,7 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-#define ECONOMY_API 2
+#define ECONOMY_API 3
 
 // Something of yours that is sold, or used up and charged for.
 typedef struct EconomyItem {
@@ -133,6 +133,10 @@ typedef struct EconomyApi {
     double (*Tipped)(uint32_t order, double m3);                  // so much of a loose load has come out of your bed. Returns what is still to come
     void (*GiveBack)(uint32_t order);                             // you do not bring it after all: the rest comes as always
     const char* (*Company)(void);                                 // a short name of the company being played, the same for good: keep your own files apart by it. "" for none
+
+    // ---- since version 3
+    // Shows a message, and keeps it on the company's Notifications page. from: your mod's name. 0: no company is being played, so it was only shown
+    int (*Notify)(const char* from, const char* text);
 } EconomyApi;
 
 typedef const EconomyApi* (*EconomyGetFn)(int version);

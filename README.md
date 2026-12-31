@@ -8,7 +8,7 @@ flag, and drives off again. Or you fetch it yourself. With a company you hire dr
 ## Install
 1. Install the Dirt Town Mod Loader 4.0 or newer, by veilednet.
 2. Install [Economy](https://github.com/Phelms215/DirtTown-Economy/releases) 0.3.0 or newer.
-3. Download `Staff-0.1.0.zip` from [Releases](https://github.com/Phelms215/DirtTown-Staff/releases). Put it in the game's `mods` folder as it is, or unpack it there.
+3. Download `Staff-0.1.1.zip` from [Releases](https://github.com/Phelms215/DirtTown-Staff/releases). Put it in the game's `mods` folder as it is, or unpack it there.
 
 It is made to go with **Economy 0.3** or newer, which hands its deliveries over. With an older Economy you can hire drivers, but orders come as they
 always did. Without Economy there are test deliveries, and those of other mods.
@@ -29,9 +29,12 @@ the edge by themselves, on a road if there is one. A loose load goes to the flag
 | gravel, sand and the like | a dump truck, 14 m3 at a time, in as many rounds as it takes |
 | goods up to 1 t | a pickup |
 | heavier goods | a hooklift truck |
-| a machine | on its own wheels or tracks, and it stays. One that nobody can drive in, such as a trailer, comes on a hooklift truck |
+| several goods ordered together | one truck, up to 16 things or 14 t. What is over comes with the next |
+| a machine of the game, or a long truck | on its own wheels or tracks, and it stays |
+| other machines and trailers, up to 8 m | on the flat deck of a hooklift truck, where you see them |
+| what is too big for that | without a truck: it is set down for you |
 
-The game has no semi and no lowboy, so nothing comes on one yet.
+The game has no semi and no lowboy, so nothing comes on one yet. Goods whose model cannot be read ride as a crate.
 
 A truck stops for you and for what is in its way, and looks for another way after a while. If it cannot get through, the order is not lost: it comes
 without the truck, as it does without this mod. You pay once either way.

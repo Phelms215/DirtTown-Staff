@@ -5,6 +5,7 @@
 #include "routes.h"
 #include "road/pilot.h"
 #include "work/crew.h"
+#include "work/show.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -28,6 +29,46 @@ constexpr double GATE_REACH = 18;                                  // m around t
 
 static Rigs rigs;
 static std::vector<std::string> can_make;
+
+// ---- what the things that are ordered look like. Their files are found and read on a thread of its own: some are big
+class Looks {
+public:
+    void Start(std::vector<std::filesystem::path> where) { std::thread([this, where] { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL); Run(where); }).detach(); started = true; }
+    bool Ask(const std::string& item) {                            // true: it is known by now what there is to know
+        if (!started) return true;
+        const std::lock_guard<std::mutex> l(lock); const auto [i, fresh] = all.try_emplace(item); if (fresh) { wants.push_back(item); wake.notify_one(); } return i->second.done;
+    }
+    std::shared_ptr<const Body> Of(const std::string& item) { const std::lock_guard<std::mutex> l(lock); const auto i = all.find(item); return i == all.end() ? nullptr : i->second.body; }
+private:
+    struct One { bool done = false; std::shared_ptr<const Body> body; };
+    void Run(const std::vector<std::filesystem::path>& where) {
+        namespace fs = std::filesystem; std::map<std::string, std::vector<std::string>> files; const auto S = [](const fs::path& p) { const auto u = p.u8string(); return std::string(u.begin(), u.end()); };
+        try {
+            for (const fs::path& top : where) {
+                std::error_code e; int seen = 0;
+                for (fs::recursive_directory_iterator i(top, fs::directory_options::skip_permission_denied, e), end; !e && i != end && seen < 200000; i.increment(e), seen++) {
+                    std::error_code no; if (i->is_directory(no)) { if (i.depth() > 6 || S(i->path().filename()) == "sites") i.disable_recursion_pending(); continue; }
+                    if (i->path().extension() == L".toml") files[S(i->path().stem())].push_back(S(i->path()));
+                }
+            }
+        } catch (const std::exception&) {}                         // what was found until then will do
+        for (;;) {
+            std::string item; { std::unique_lock<std::mutex> l(lock); wake.wait(l, [&] { return !wants.empty(); }); item = wants.front(); wants.pop_front(); }
+            std::shared_ptr<Body> b; std::string why = "no file of it was found";
+            try { for (const std::string& f : files[item]) { auto n = std::make_shared<Body>(); if (work::Read(f, item, n.get(), &why)) { b = n; break; } } } catch (const std::exception& x) { why = x.what(); b = nullptr; }
+            if (b) ml->Log(MOD, "%s is %.1f x %.1f m: it comes %s", item.c_str(), b->Wide(), b->Long(), Fits(*b) ? "on a truck" : b->rig.gas.empty() ? "without a truck, it is too big for one" : "on its own wheels"); else ml->Log(MOD, "%s comes in a crate: %s", item.c_str(), why.c_str());
+            const std::lock_guard<std::mutex> l(lock); all[item] = { true, b };
+        }
+    }
+    std::mutex lock; std::condition_variable wake; std::map<std::string, One> all; std::deque<std::string> wants; bool started = false;
+};
+static Looks& looks = *new Looks;                                  // never taken down: the thread may outlive everything else
+static const Rig* DrivesIn(const std::string& item) {                   // how it is driven, when it comes in by itself
+    if (const Rig* r = rigs.Of(item)) return r;
+    static std::map<std::string, Rig> found; const auto b = looks.Of(item); if (!b || Fits(*b) || b->rig.gas.empty()) return nullptr;
+    return &(found[item] = b->rig);
+}
+static bool TooBig(const std::string& item) { const auto b = looks.Of(item); return b && !Fits(*b) && !DrivesIn(item); }
 static Flag flags[FLAGS];
 const Flag& Place(Which w) { return flags[w]; }
 static uintptr_t open_site = 0;
@@ -282,7 +323,7 @@ struct Real : Yard {
     bool Drop(const Order& o, double x, double z, double yaw) override { return Deliver(o, x, z, yaw, false) != 0; }
     work::Truck Bring(const Order& o, const road::Pose& p, Rig* r) override {
         const uintptr_t m = Deliver(o, p.x, p.z, p.yaw, true);
-        if (const Rig* k = m ? rigs.Of(o.item) : nullptr) *r = *k;
+        if (const Rig* k = m ? DrivesIn(o.item) : nullptr) *r = *k;
         return m;
     }
     void Delivered(const Order& o, double m3) override {
@@ -301,15 +342,16 @@ struct Real : Yard {
 static Real& yard = *new Real;
 
 // ---- deliveries
-struct Queued { Order order; double tons; };
+struct Queued { Order order; double tons; bool alone = false; unsigned since = ticks; };
 static std::vector<std::unique_ptr<Trip>> trips;
 static std::vector<std::unique_ptr<Haul>> hauls;
 static std::deque<Queued> queue;                                   // no truck yet
 static std::vector<Queued> fetch;                                  // the player picks them up
 static int next_who = 1;
+static unsigned last_in = 0;                                       // when the last order came in
 static const Rig* RigFor(Order* o, double tons) {                  // may turn a machine that nobody can drive into goods
     if (o->sort == MACHINE) {
-        if (const Rig* r = rigs.Of(o->item)) return r;             // it comes on its own wheels
+        if (const Rig* r = DrivesIn(o->item)) return r;                 // it comes on its own wheels
         o->sort = GOODS;
     }
     return rigs.For(o->sort, o->sort == LOOSE ? o->left : tons, can_make);
@@ -321,24 +363,45 @@ static int Take(uintptr_t site, const EconomyOrder* e) {           // Economy as
     o.sort = e->sort == ECONOMY_LOOSE ? LOOSE : e->sort == ECONOMY_MACHINE ? MACHINE : GOODS;
     if (o.id >= OURS || !RigFor(&o, e->kg / 1000) || (o.sort == LOOSE && game::Material(site, o.item.c_str()) < 0)) return 0;
     if (o.sort == LOOSE) { char s[32]; snprintf(s, sizeof s, "%.0f m3 of ", o.left); o.title = s + o.title; }
-    queue.push_back({ o, e->kg / 1000 });
+    queue.push_back({ o, e->kg > 0 ? e->kg / 1000 : .5, e->sort == ECONOMY_MACHINE });
+    if (o.sort != LOOSE) looks.Ask(o.item);
+    last_in = ticks;
     return 1;
 }
 void Join() { if (Carries()) eco->Carries(MOD, &Take); }
 static void Next() {                                               // the next truck, when there is room for one
     if (queue.empty() || (int)trips.size() >= AT_ONCE || std::any_of(trips.begin(), trips.end(), [](const auto& t) { return t->phase == Trip::WAIT || t->phase == Trip::GATE; })) return;
+    if (Queued& q = queue.front(); q.order.sort != LOOSE) {
+        if (!looks.Ask(q.order.item) && ticks - q.since < 1800) return;      // its files are being read
+        if (q.alone && TooBig(q.order.item)) { const Order o = q.order; queue.pop_front(); core::Say(o.title + " is too big for a truck: it is set down for you"); yard.GiveBack(o); return; }
+        if (q.alone && DrivesIn(q.order.item)) q.order.sort = MACHINE;
+    }
+    if (flags[DROP].set) for (Queued& q : queue) if (q.order.sort != LOOSE && q.order.id < OURS) { q.order.at[0] = flags[DROP].x; q.order.at[1] = flags[DROP].z; }      // a loose load has a flag of its own
+    std::vector<Order> along;
+    if (queue.front().order.sort == GOODS && !queue.front().alone) {      // one truck for as much as it takes. Economy hands over one order a second: wait until all of them are there
+        const Rig* big = rigs.For(GOODS, 1e9, can_make);
+        std::vector<Lot> waits;
+        for (const Queued& q : queue) waits.push_back({ q.tons, q.order.at[0], q.order.at[1], q.alone || q.order.sort != GOODS });
+        const std::vector<size_t> on = Together(waits, big ? big->tons : 0);
+        if (ticks - last_in < 180 && on.size() < MOST_ON) return;
+        for (size_t i = on.size(); i-- > 1;) { along.push_back(queue[on[i]].order); queue.front().tons += queue[on[i]].tons; queue.erase(queue.begin() + (ptrdiff_t)on[i]); }
+        std::reverse(along.begin(), along.end());
+    }
     Queued q = queue.front();
     queue.pop_front();
-    if (q.order.sort != LOOSE && q.order.id < OURS && flags[DROP].set) { q.order.at[0] = flags[DROP].x; q.order.at[1] = flags[DROP].z; }      // a loose load has a flag of its own
     const Rig* r = RigFor(&q.order, q.tons);
-    if (!r) { yard.GiveBack(q.order); return; }
+    if (!r) { yard.GiveBack(q.order); for (const Order& o : along) yard.GiveBack(o); return; }
     trips.push_back(std::make_unique<Trip>(next_who++, q.order, *r, 3));
     trips.back()->Mark(flags[GATE].set, flags[GATE].x, flags[GATE].z);
-    core::Say(q.order.title + " is on its way");
+    for (const Order& o : along) trips.back()->Add(o);
+    core::Say(trips.back()->Title() + (along.empty() ? " is on its way" : " are on their way, on one truck"));
 }
 std::vector<Waiting> Orders() {
     std::vector<Waiting> v;
-    for (const auto& t : trips) v.push_back({ t->What().id, t->What().title, t->Doing(), t->What().sort, t->What().left, t->truck != 0, false });
+    for (const auto& t : trips) {
+        v.push_back({ t->What().id, t->What().title, t->Doing(), t->What().sort, t->What().left, t->truck != 0, false });
+        for (const Order& o : t->More()) v.push_back({ o.id, o.title, t->phase == Trip::TIP ? "on the truck" : t->Doing(), o.sort, o.left, t->truck != 0, false });
+    }
     for (const Queued& q : queue) v.push_back({ q.order.id, q.order.title, "waits for a truck", q.order.sort, q.order.left, false, false });
     for (const Queued& q : fetch) v.push_back({ q.order.id, q.order.title, "waits for you where trucks come in", q.order.sort, q.order.left, false, true });
     return v;
@@ -352,7 +415,8 @@ static uint32_t Add(const Order& order, void (*done)(uint32_t, int, double), boo
     if (!RigFor(&o, .5)) { *why = "There is no truck that brings this"; return 0; }
     o.id = next_own++;
     own[o.id] = { o, done, test };
-    queue.push_back({ o, .5 });
+    queue.push_back({ o, .5, order.sort == MACHINE });
+    last_in = ticks;
     return o.id;
 }
 uint32_t Send(const std::string& mod, const Order& o, void (*done)(uint32_t, int, double), std::string* why) {
@@ -371,7 +435,7 @@ bool Test(std::string* why) {
     return Add(o, nullptr, true, why) != 0;
 }
 void Cancel(uint32_t id) {
-    for (auto& t : trips) if (t->What().id == id) { t->Cancel(yard); return; }
+    for (auto& t : trips) if (t->Cancel(yard, id)) return;
     const auto from = [&](auto& list) {
         for (size_t i = 0; i < list.size(); i++) if (list[i].order.id == id) { const Order o = list[i].order; list.erase(list.begin() + (ptrdiff_t)i); yard.GiveBack(o); return true; }
         return false;
@@ -586,6 +650,35 @@ static void Wave(uintptr_t site, const char* model, double x, double z) {
     p.x[0] = (float)std::cos(a); p.x[2] = (float)-std::sin(a); p.y[1] = 1; p.z[0] = (float)std::sin(a); p.z[2] = (float)std::cos(a); p.at[0] = x; p.at[1] = g; p.at[2] = z;
     game::Draw(site, m, p);
 }
+// A truck's place is somewhere in its frame, for each kind elsewhere. How high that is over the ground is measured while it stands or drives on level ground
+static double Height(uintptr_t site, const std::string& item, const Pose& p) {
+    struct High { double sum = 0; int n = 0; }; static std::map<std::string, High> all; High& h = all[item];
+    if (h.n < 400 && p.y[1] > .9995) {
+        double lo = 1e9, hi = -1e9; for (int i = 0; i < 5; i++) { const double a = i == 1 ? 2.5 : i == 2 ? -2.5 : 0, b = i == 3 ? 1 : i == 4 ? -1 : 0; const double g = game::Ground(site, p.at[0] + p.z[0] * a + p.x[0] * b, p.at[2] + p.z[2] * a + p.x[2] * b); if (!std::isfinite(g)) { lo = -1e9; break; } lo = std::min(lo, g); hi = std::max(hi, g); }
+        if (const double up = p.at[1] - (lo + hi) / 2; hi - lo < .08 && up > -.2 && up < 2.5) { h.sum += up; h.n++; if (h.n == 400) ml->Log(MOD, "%s: its place is %.2f m over the ground", item.c_str(), h.sum / h.n); }
+    }
+    return h.n ? h.sum / h.n : 1;
+}
+static Pose Beside(const Pose& p, double x, double y, double z) { Pose o = p; for (int k = 0; k < 3; k++) o.at[k] += p.x[k] * x + p.y[k] * y + p.z[k] * z; return o; }
+static void Load(uintptr_t site, const Trip& t, const Pose& truck) {      // the deck, and on it what the truck brings
+    const Rig& r = t.With(); const double* l = r.load; const Pose front = Beside(truck, l[0], l[1] - Height(site, r.item, truck), l[2]); const bool deck = r.deck > 0; constexpr double FLOOR = .26, CRATE = 1.12;
+    if (deck) if (const int m = Model(site, "staff_deck"); m >= 0) { Pose d = front; const float s = (float)(r.deck / 5.3); for (float& v : d.z) v *= s; game::Draw(site, m, d); }
+    if (t.carries <= 0) return;
+    std::vector<std::shared_ptr<const Body>> all; std::vector<Size> size;
+    const auto add = [&](const Order& o) { auto b = looks.Of(o.item); if (b && (deck ? !Fits(*b) : b->Wide() > 1.7 || b->Long() > 2.2)) b = nullptr; all.push_back(b); size.push_back({ b ? b->Wide() : CRATE, b ? b->Long() : CRATE }); };
+    add(t.What()); for (const Order& o : t.More()) add(o);
+    if (!deck) { all.resize(1); size.resize(1); }
+    for (const Spot& s : Lay(size, r.deck)) {
+        const Pose at = Beside(front, 0, deck ? FLOOR : 0, deck ? s.z : 0); const Body* b = all[s.which].get(); const int m = b ? game::LoadModel(site, b->mesh.c_str()) : -1;
+        if (m < 0) { if (const int c = Model(site, "staff_crate"); c >= 0) game::Draw(site, c, at); continue; }
+        const Pose foot = Beside(at, -(b->lo[0] + b->hi[0]) / 2, -b->lo[1], -(b->lo[2] + b->hi[2]) / 2); std::vector<Pose> parts(b->rest.size());
+        for (size_t i = 0; i < parts.size(); i++) {
+            const Rest& q = b->rest[i]; Pose& o = parts[i]; o = Beside(foot, q.at[0], q.at[1], q.at[2]);
+            for (int k = 0; k < 3; k++) { o.x[k] = foot.x[k] * q.x[0] + foot.y[k] * q.x[1] + foot.z[k] * q.x[2]; o.y[k] = foot.x[k] * q.y[0] + foot.y[k] * q.y[1] + foot.z[k] * q.y[2]; o.z[k] = foot.x[k] * q.z[0] + foot.y[k] * q.z[1] + foot.z[k] * q.z[2]; }
+        }
+        game::Draw(site, m, parts, b->hide);
+    }
+}
 void Draw(uintptr_t site) {
     if (site != open_site) return;
     static const char* const MODELS[FLAGS] = { "staff_flag_delivery", "staff_flag_gate", "staff_flag_loading", "staff_flag_tipping" };
@@ -595,11 +688,7 @@ void Draw(uintptr_t site) {
         for (int i = 0; i < FLAGS; i++) if (flags[i].set) Wave(site, MODELS[i], flags[i].x, flags[i].z);
         if (double x, z; !flags[GATE].set && !fetch.empty() && GateAt(&x, &z)) Wave(site, MODELS[GATE], x, z);
     }
-    for (const auto& t : trips) if (Pose p; t->truck && t->What().sort == GOODS && t->carries > 0 && game::Number(site, (uintptr_t)t->truck) >= 0 && game::Axes((uintptr_t)t->truck, &p)) {
-        const double* l = t->With().load;
-        for (int k = 0; k < 3; k++) p.at[k] += p.x[k] * l[0] + p.y[k] * l[1] + p.z[k] * l[2];
-        if (const int m = Model(site, "staff_crate"); m >= 0) game::Draw(site, m, p);
-    }
+    for (const auto& t : trips) if (Pose p; t->truck && t->With().brings[GOODS] && t->What().sort != LOOSE && t->What().sort != MACHINE && game::Number(site, (uintptr_t)t->truck) >= 0 && game::Axes((uintptr_t)t->truck, &p)) Load(site, *t, p);
 }
 
 // ---- the list of trucks, from every mod that has one
@@ -624,6 +713,7 @@ void Init(const std::string& own_folder) {
             rigs.Read(d, name, &wrong);
         }
     }
+    const fs::path mods = mine.parent_path(); looks.Start({ mods, mods.parent_path().parent_path().parent_path() / "workshop" / "content" / "5275590" });
     for (const std::string& w : wrong) ml->Log(MOD, "%s", w.c_str());
     ml->Log(MOD, "%d trucks known", (int)rigs.All().size());
 }

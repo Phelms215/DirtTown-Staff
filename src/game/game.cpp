@@ -175,6 +175,15 @@ void Draw(uintptr_t site, int model, const Pose& at) {
         Append(site, it);
     }
 }
+void Draw(uintptr_t site, int model, const std::vector<Pose>& parts, const std::vector<char>& hide) {
+    if (!B || model < 0) return;
+    const uintptr_t m = ModelAt(site, model), ranges = At<uintptr_t>(m + 0x18); const uint64_t n = At<uint64_t>(m + 0x20);
+    for (uint64_t i = 0; i < n && i < 2000; i++) {
+        const Range& r = At<Range>(ranges + i * sizeof(Range)); if (r.part < 0 || (size_t)r.part >= parts.size() || hide[(size_t)r.part]) continue;
+        Item it{}; it.at = parts[(size_t)r.part]; it.scale[0] = it.scale[1] = it.one = it.one2 = it.up[1] = it.axis[2] = 1; it.three = 3; it.ff = 0xFF; it.own = 1;
+        it.model = (uint16_t)model; it.range = (uint16_t)i; it.material = r.material; Append(site, it);
+    }
+}
 
 // ---- machines
 size_t Machines(uintptr_t site) { return B ? (size_t)At<uint64_t>(site + B->machines + 8) : 0; }

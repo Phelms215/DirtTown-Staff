@@ -14,6 +14,7 @@ bool Init(const MLApi* api, const char* mod, void (*on_frame)(uintptr_t site));
 bool SiteFiles(uintptr_t site, char* file, char* save, char* name, int nf, int ns, int nn);     // the open map's own file, its save and its title; false on the main menu
 int LoadModel(uintptr_t site, const char* path);                   // -1: it did not load. The game keeps one per path
 void Draw(uintptr_t site, int model, const Pose& at);              // only from on_frame
+void Draw(uintptr_t site, int model, const std::vector<Pose>& parts, const std::vector<char>& hide);      // each part in its own place
 
 // machines
 size_t Machines(uintptr_t site);

@@ -57,6 +57,18 @@ int main() {
         World w; w.land = Plain(); Trip t(1, { 7, "lp_pole", "Pole", GOODS, 1, { 10, 5 } }, Pickup(), 2); const double s = Run(w, t, 400);
         printf("goods: %.0f s\n", s); CHECK(t.phase == Trip::OVER); CHECK(w.dropped == 1 && w.gives == 0 && t.settled); CHECK(w.cars.empty()); CHECK(w.said.size() == 1);
     }
+    { // seven things on one truck. One of them is called off on the way
+        World w; w.land = Plain(); Trip t(1, { 1, "a", "Cement", GOODS, 1, { 10, 5 } }, Pickup(), 2); for (uint32_t i = 2; i < 8; i++) t.Add({ i, "b", "Lumber", GOODS, 1, { 10, 5 } });
+        CHECK(t.Title() == "Cement and 6 more"); CHECK(!t.Cancel(w, 99) && t.Cancel(w, 4) && t.More().size() == 5); Run(w, t, 400);
+        CHECK(t.phase == Trip::OVER && w.dropped == 6 && w.gives == 1 && w.takes == 1 && w.cars.empty() && t.settled); CHECK(w.said.size() == 1 && w.said[0] == "Cement and 5 more delivered");
+        World v; v.land = Plain(); Trip u(1, { 1, "a", "Cement", GOODS, 1, { 10, 5 } }, Pickup(), 0); u.Add({ 2, "b", "Lumber", GOODS, 1, { 10, 5 } }); CHECK(u.Cancel(v, 1) && u.What().id == 2 && u.More().empty() && !u.settled); Run(v, u, 400); CHECK(v.dropped == 1 && v.gives == 1);
+        World f; f.land = Plain(); f.full = true; Trip g(1, { 1, "a", "Cement", GOODS, 1, { 10, 5 } }, Pickup(), 0); g.Add({ 2, "b", "Lumber", GOODS, 1, { 10, 5 } }); Run(f, g, 60); CHECK(g.phase == Trip::OVER && f.gives == 2 && f.dropped == 0);
+        World n; n.land = Plain(); n.refuse = 9; Trip h(1, { 1, "a", "Cement", GOODS, 1, { 10, 5 } }, Pickup(), 0); h.Add({ 2, "b", "Lumber", GOODS, 1, { 10, 5 } }); Run(n, h, 400); CHECK(h.phase == Trip::OVER && n.gives + n.dropped == 2 && n.dropped >= 1);
+    }
+    { // what goes on one truck: not too heavy, for the same place, and nothing that fills a truck by itself
+        CHECK(Together({}, 14).empty()); CHECK(Together({ { .4, 0, 0, false }, { .4, 1, 0, false }, { .4, 60, 0, false }, { 3, 0, 0, true }, { 14, 0, 0, false }, { .2, 0, 3, false } }, 14) == std::vector<size_t>({ 0, 1, 5 }));
+        CHECK(Together({ { 3, 0, 0, true }, { .4, 0, 0, false } }, 14).size() == 1); CHECK(Together(std::vector<Lot>(40, { .4, 0, 0, false }), 14).size() == MOST_ON); CHECK(Together({ { 20, 0, 0, false }, { .4, 0, 0, false } }, 14).size() == 1);
+    }
     { // 24 m3 in a truck that takes 10: three loads. Its lever tips the other way
         World w; w.land = Plain(); w.tip_sign = -1; w.side = -1; Trip t(1, { 8, "gravel", "Gravel", LOOSE, 24, { 10, 5 } }, Dumper(), 0); const double s = Run(w, t, 1500);
         printf("24 m3 of gravel: %.0f s, %.2f tipped, %.2f given back\n", s, w.delivered, w.given); CHECK(t.phase == Trip::OVER); NEAR(w.delivered + w.given, 24, 1e-6); CHECK(w.delivered > 23.4); CHECK(w.cars.empty()); CHECK(w.gives <= 1);

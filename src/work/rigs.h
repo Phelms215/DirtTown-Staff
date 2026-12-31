@@ -18,7 +18,8 @@ struct Rig {
     // Its controls. Empty: it is one of the game's own machines, with the controls those have. Else the names in its item's file
     std::string gas, steer, brake, tip, tailgate;
     bool tracks = false;                                           // the game's own with tracks: steered by a lever for each side
-    double load[3] = { 0, 1, -1.6 };                               // where goods lie on it, from its place: left, up, forward
+    double load[3] = { 0, 1, -1.6 };                               // where goods lie on it: left, up from the ground, forward from its place. With a deck: the middle of its front edge
+    double deck = 0;                                               // m of a flat deck that is put on it for goods and machines. 0: it has a bed of its own
 };
 class Rigs {
 public:

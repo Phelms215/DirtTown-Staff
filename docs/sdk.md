@@ -17,11 +17,15 @@ turns = 13
 fast = 22
 climbs = 14
 leans = 8
-load = [0, 1.1, -4]
+load = [0, 1.1, 1]
+deck = 10
 gas = "throttle"
 steer = "steering"
 brake = "brake"
 ```
+`load` counts its height from the ground. With `deck`, the length of a flat deck in meters, it is the middle of the deck's front edge: the deck is
+drawn there with what the truck brings on it, one thing behind the other. Without it the truck has a bed of its own, and `load` is the place in it.
+
 A truck that brings `loose` also needs `holds`, `tip` and, if it has one, `tailgate`. Trucks drive forward and back up as one piece: a trailer
 that swings behind the truck is not steered yet.
 

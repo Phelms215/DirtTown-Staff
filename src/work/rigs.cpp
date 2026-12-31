@@ -23,6 +23,7 @@ void Rigs::Read(const base::Data& d, const std::string& from, std::vector<std::s
         r.gas = t->Text("gas"); r.steer = t->Text("steer"); r.brake = t->Text("brake"); r.tip = t->Text("tip"); r.tailgate = t->Text("tailgate"); r.tracks = t->Flag("tracks");
         if (r.gas.empty() != r.steer.empty()) { bad("gas and steer go together: the names of its controls"); continue; }
         if (const auto at = t->Numbers("load"); at.size() == 3) std::copy(at.begin(), at.end(), r.load);
+        r.deck = std::clamp(t->Number("deck", 0), 0., 20.);
         const auto i = std::find_if(all.begin(), all.end(), [&](const Rig& o) { return o.item == r.item; });
         if (i == all.end()) all.push_back(r); else *i = r;
     }
