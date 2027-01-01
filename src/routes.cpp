@@ -16,8 +16,20 @@ static bool Bound() {
     if (ad && !me && ad->Connect(core::MOD, "Staff", &me) < 0) me = 0;
     return ad && me;
 }
+static bool Stopped() {
+    AdStatus s;
+    AD_INIT(s);
+    return ad->Status(&s) < 0 || s.state == AD_STATE_OFF;
+}
+bool Off() {
+    if (core::ticks < 600) return false;                           // it may take a while to answer on a new map
+    if (Bound() ? !Stopped() : !GetModuleHandleW(L"autopilot.dll")) return false;
+    static bool said = false;
+    if (!said) { said = true; core::ml->Log(core::MOD, "AutoDump is installed but does not run: its routes cannot be used, drivers go between the two flags"); }
+    return true;
+}
 bool Ready() {
-    if (!Bound()) return false;
+    if (!Bound() || Stopped()) return false;
     AdClient c;
     AD_INIT(c);
     return ad->ClientGet(me, &c) >= 0 && (c.access & AD_ACCESS_JOBS) && !c.held;

@@ -1,16 +1,13 @@
 #include "keep.h"
 #include "base/file.h"
 #include "base/store.h"
+#include "base/writer.h"
 #include "core.h"
 #include "depot.h"
 #include "game/game.h"
 #include "hr.h"
 #include <atomic>
-#include <condition_variable>
-#include <deque>
 #include <filesystem>
-#include <mutex>
-#include <thread>
 
 using namespace core;
 namespace keep {
@@ -18,36 +15,7 @@ namespace fs = std::filesystem;
 static base::Store& store = *new base::Store("the trucks");
 
 // ---- files are written on a thread of their own: they must not hold up the game
-static struct Writer {
-    std::mutex lock;
-    std::condition_variable news;
-    std::deque<base::Store::Job> jobs;
-    bool started = false, busy = false;
-    void Run() {
-        std::unique_lock<std::mutex> l(lock);
-        for (;;) {
-            news.wait(l, [&] { return !jobs.empty(); });
-            const base::Store::Job job = std::move(jobs.front());
-            jobs.pop_front();
-            busy = true;
-            l.unlock();
-            job();
-            l.lock();
-            busy = false;
-            news.notify_all();
-        }
-    }
-    void Add(base::Store::Job job) {
-        const std::lock_guard<std::mutex> l(lock);
-        if (!started) { started = true; std::thread([this] { Run(); }).detach(); }
-        jobs.push_back(std::move(job));
-        news.notify_all();
-    }
-    void Wait() {
-        std::unique_lock<std::mutex> l(lock);
-        news.wait(l, [&] { return jobs.empty() && !busy; });
-    }
-}& writer = *new Writer;                                           // never taken down: the thread may outlive everything else
+static base::Writer& writer = *new base::Writer;
 
 // ---- where our files are: <the player's folder>/staff
 static fs::path P(const std::string& s) { return fs::path(std::u8string(s.begin(), s.end())); }
@@ -99,6 +67,8 @@ void Join() {
 }
 static bool open = false;
 static std::string was;                                            // as it was written last
+static base::Data last;                                            // as it was a moment ago. When a map closes its machines may be gone already, so nobody is asked then
+static bool looked = false;
 void Open(uintptr_t site) {
     char file[1024] = "", save[1024] = "", title[256] = "";
     if (!game::SiteFiles(site, file, save, title, sizeof file, sizeof save, sizeof title)) return;
@@ -107,22 +77,26 @@ void Open(uintptr_t site) {
     ReadCrew();
     std::string map = S(P(file).stem());
     depot::Restore(store.Open(home, map, save));
-    open = true; was.clear();
+    open = true; was.clear(); last = {}; looked = false;
 }
 static void Put() {
-    base::Data d = depot::Save();
+    base::Data d = last;
     if (std::string text = base::Write(d); text != was) { was = std::move(text); store.Put(std::move(d)); }
 }
 void Tick(uintptr_t site) {
     if (!open || ticks < 300) return;                              // what was there is looked for first
+    if (ticks % 15 == 0) { last = depot::Save(); looked = true; }
     if (ticks % 120 == 0) { ReadCrew(); Put(); }
     char file[1024] = "", save[1024] = "", title[256] = "";
-    if (ticks % 15 == 0 && game::SiteFiles(site, file, save, title, sizeof file, sizeof save, sizeof title) && store.Saved(save)) store.Mark(save, depot::Save());
-    if (ticks % 300 == 0) { store.Again(); if (crew_failed) CrewChanged(); }
+    if (ticks % 15 == 0 && game::SiteFiles(site, file, save, title, sizeof file, sizeof save, sizeof title) && store.Saved(save)) store.Mark(save, last);
+    if (ticks % 60 == 30) store.Again();
+    if (ticks % 300 == 0) { if (crew_failed) CrewChanged(); }
     if (const std::string trouble = store.Trouble(); !trouble.empty()) { ml->Log(MOD, "%s", trouble.c_str()); ml->Toast("The flags and drivers could not be saved"); }
+    if (const std::string note = store.Note(); !note.empty()) ml->Log(MOD, "%s", note.c_str());
 }
 void Close() {
-    if (open) Put();
+    if (!open) return;
+    if (looked) Put();
     open = false;
     store.Close();
 }

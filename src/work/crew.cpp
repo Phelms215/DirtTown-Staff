@@ -67,21 +67,22 @@ std::vector<Crew::News> Crew::Pass(double hours, const std::function<bool(uint32
     return news;
 }
 base::Data Crew::Save() const {
-    base::Data d;
+    base::Data d; d.top = top;
     base::Array names;
     for (const std::string& n : gone) names.push_back(n);
-    d.top.Set("format", 1).Set("mark", mark).Set("hour", hour).Set("next", (double)next).Set("trainings", steps).Set("day", day).Set("hired_today", names);
+    d.top.Set("format", std::max(1., top.Number("format", 1))).Set("mark", mark).Set("hour", hour).Set("next", (double)next).Set("trainings", steps).Set("day", day).Set("hired_today", names);
     for (const Person& p : hired) d.Add("person").Set("id", (double)p.id).Set("name", p.name).Set("skill", p.skill).Set("wage", p.wage).Set("worked", p.worked).Set("paid", p.paid).Set("learns", p.learns).Set("missed", p.missed);
-    return d;
+    rest.Add(&d); return d;
 }
-void Crew::Load(const base::Data& d) {
-    *this = {};
+void Crew::Load(base::Data d) {
+    static const std::vector<base::RowKind> ROWS = { { "person", "id", "", "id name skill wage worked paid learns missed", "" } };
+    *this = {}; rest.Open(&d, ROWS, nullptr); top = d.top;
     mark = d.top.Text("mark"); hour = std::max(0., d.top.Number("hour")); steps = (int)std::clamp(d.top.Number("trainings"), 0., 1e6); next = (uint32_t)std::clamp(d.top.Number("next", 1), 1., 1e9);
     for (const base::Table* t : d.All("person")) {
         Person p;
         p.id = (uint32_t)std::clamp(t->Number("id"), 0., 1e9); p.name = t->Text("name"); p.skill = (int)std::clamp(t->Number("skill", 1), 1., (double)BEST); p.wage = std::clamp(t->Number("wage", 20), 0., 10000.);
         p.worked = std::max(0., t->Number("worked")); p.paid = std::clamp(t->Number("paid"), 0., p.worked); p.learns = std::clamp(t->Number("learns"), 0., 100.); p.missed = (int)std::clamp(t->Number("missed"), 0., 3.);
-        if (!p.id || p.name.empty() || Find(p.id)) continue;
+        if (!p.id || p.name.empty() || Find(p.id)) { next = std::max(next, p.id + 1); rest.Hold({ "person", true, *t }); continue; }
         next = std::max(next, p.id + 1); hired.push_back(p);
     }
     const std::vector<std::string> names = d.top.Texts("hired_today");

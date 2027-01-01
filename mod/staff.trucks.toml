@@ -10,6 +10,15 @@
 #   load      where goods lie on it, in meters: left, up from the ground, forward. With a deck it is the middle of the deck's front edge
 #   deck      length in meters of the flat deck that is put on it, for goods and for machines. Left out: it has a bed of its own
 #   gas, steer, brake, tip, tailgate    the names of its controls in the item's file. Only for machines of mods; the game's own have none
+#
+# Big machines come on a lowboy behind a semi truck, when you have mods with both. Which truck can pull which trailer, how long they are and where the
+# deck is stands in the files of those mods, so they need no entry. One under [[tractor]] or [[trailer]] only says what those files do not:
+#   item      the game's name for it
+#   rank      of two that can do it, the higher one goes. The trailer's counts first. Without an entry it is 0
+#   use       false: it is never sent
+#   tons      a trailer: what it carries, 50 without an entry
+#   deck      a trailer: width, length and height of its deck over the ground, in meters, and deck_at, how far the middle of the deck is ahead of where its file counts from
+#   gas, steer, brake, couple    a truck: the names of its controls, when they are not found by themselves
 
 [[truck]]
 item = "truck"
@@ -101,3 +110,35 @@ tail = 4.2
 turns = 6
 fast = 8
 tracks = true
+
+[[trailer]]
+item = "marcan_pack_mfardier"
+rank = 4
+
+[[trailer]]
+item = "quad_lowboy"
+rank = 3
+
+[[trailer]]
+item = "het_lowboy"
+rank = 2
+
+[[trailer]]
+item = "prancha_pr45"
+rank = 1
+
+[[tractor]]
+item = "marcan_pack_mw900"
+rank = 5
+
+[[tractor]]
+item = "marcan_pack_m379"
+rank = 4
+
+[[tractor]]
+item = "het_tractor"
+rank = 3
+
+[[tractor]]
+item = "cavalo_cm540"
+rank = 2

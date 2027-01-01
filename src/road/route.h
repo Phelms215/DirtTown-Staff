@@ -10,9 +10,11 @@ double Length(const Route& r);
 struct Goal {
     double x = 0, z = 0, from = 0, to = 3;                         // how near its place has to come, and how far it has to stay
     bool tail = false;                                             // it is the tail that goes there: for tipping
+    bool beside = false;                                           // with a trailer: from and to count from its sides, and the place is not in front of it
+    bool edge = false;                                             // with a trailer: when it cannot turn round to get there, any edge of the map will do
 };
-struct Pose { double x = 0, z = 0, yaw = 0; };
-bool Reached(const Goal& g, const Truck& t, double x, double z, double yaw);
+struct Pose { double x = 0, z = 0, yaw = 0, tow = NAN; };           // tow: the trailer's yaw. NAN: straight behind
+bool Reached(const Goal& g, const Truck& t, double x, double z, double yaw, double tow = NAN);
 // Room for all of it there. less: how much closer than usual it may come
 bool Fits(const Ways& w, const Truck& t, double x, double z, double yaw, double less = 0);
 // Empty: there is no way. why: in words for the player

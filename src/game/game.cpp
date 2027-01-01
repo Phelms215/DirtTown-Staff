@@ -12,25 +12,31 @@ static Text Str(const char* s) { return Text{ s, strlen(s), {} }; }
 static const MLApi* ml;
 static const char* mod;
 static const GameBuild* B;
-static void (*orig_frame)(uintptr_t);
+static void* orig_frame;
 static void (*frame_cb)(uintptr_t);
 static void (*orig_control)(uintptr_t);
 static bool drives = false;
+static void (*after_input)(uintptr_t);
+void AfterInput(void (*fn)(uintptr_t site)) { after_input = fn; }
 template <class F> static F Fn(const Routine& r) { return reinterpret_cast<F>(ml->game + r.rva); }
 
-static void Frame(uintptr_t site) {
-    orig_frame(site);
+static void Flags(uintptr_t site) {
     __try { frame_cb(site); }
     __except (EXCEPTION_EXECUTE_HANDLER) { static bool said; if (!said) { said = true; ml->Log(mod, "drawing the flags failed"); } }
 }
+static void Frame(uintptr_t site) { ((void (*)(uintptr_t))orig_frame)(site); Flags(site); }
+static void* FrameGives(void* to, uintptr_t site) { void* r = ((void* (*)(void*, uintptr_t))orig_frame)(to, site); Flags(site); return r; }
 
 // ---- driving
-constexpr size_t RECORD = 0xE4, FIRST = 0x50, CHANNELS = (0xE0 - FIRST) / 4;
+constexpr size_t CHANNELS = 32;
 constexpr ULONGLONG HOLDS = 250;                                   // ms: what was asked for is over by then, as after a pause
 struct Want { uintptr_t m; Control c; ULONGLONG at; };
 static Want wants[32];
 static std::mutex lock;                                            // the step may run on another thread than our tick
 static void Set(uint8_t* record, size_t at, float v) { memcpy(record + at, &v, 4); }
+void SetControl(uint8_t* r, int k, float v) { if (k >= 0 && (size_t)k < CHANNELS) Set(r, B->channels + 4 * (size_t)k, v); }
+static struct { uintptr_t m = 0; int at = -1; ULONGLONG when = 0; } pressed;
+void Press(uintptr_t m, int k) { const std::lock_guard<std::mutex> l(lock); pressed = { m, k, GetTickCount64() }; }
 static void Write(uintptr_t site) {
     const ULONGLONG now = GetTickCount64();
     const uint64_t n = At<uint64_t>(site + B->machines + 8), records = At<uint64_t>(site + B->inputs + 8), engines = At<uint64_t>(site + B->engines + 8);
@@ -41,17 +47,21 @@ static void Write(uintptr_t site) {
         if (!w.m || now - w.at > HOLDS || w.m == mine) continue;
         for (uint64_t i = 0; i < n && i < records; i++) {
             if (At<uintptr_t>(list + i * 8) != w.m) continue;
-            uint8_t* r = (uint8_t*)(input + i * RECORD);
+            uint8_t* r = (uint8_t*)(input + i * B->input_size);
             const Control& c = w.c;
             if (c.kind == NAMED) {
-                const float v[5] = { c.gas, c.steer, c.brake, c.tip, c.gate };
-                for (int k = 0; k < 5; k++) if (c.at[k] >= 0 && (size_t)c.at[k] < CHANNELS) Set(r, FIRST + 4 * (size_t)c.at[k], v[k]);
+                const bool stop = c.sides && c.brake > .5f; const float v[5] = { stop ? 0 : c.sides ? std::clamp(c.gas - c.steer, -1.f, 1.f) : c.gas, stop ? 0 : c.sides ? std::clamp(c.gas + c.steer, -1.f, 1.f) : c.steer, c.brake, c.tip, c.gate };
+                for (int k = 0; k < 5; k++) SetControl(r, c.at[k], v[k] * c.way[k]);
+                for (const auto& l : c.more) SetControl(r, l.at, l.v);
+                if (pressed.m == w.m) { if (now - pressed.when < HOLDS) SetControl(r, pressed.at, 1); pressed = {}; }
+                SetControl(r, c.couple, c.join);
             } else {
-                if (c.kind == OWN_TRACKS) { Set(r, 0x30, c.brake > .5f ? 0 : std::clamp(c.gas - c.steer, -1.f, 1.f)); Set(r, 0x34, c.brake > .5f ? 0 : std::clamp(c.gas + c.steer, -1.f, 1.f)); }
+                if (c.kind == OWN_TRACKS) { Set(r, B->tracks, c.brake > .5f ? 0 : std::clamp(c.gas - c.steer, -1.f, 1.f)); Set(r, B->tracks + 4, c.brake > .5f ? 0 : std::clamp(c.gas + c.steer, -1.f, 1.f)); }
                 else { Set(r, 0x00, c.gas); Set(r, 0x04, c.steer); }
                 Set(r, 0x10, c.brake);
                 if (c.tip != 0) Set(r, 0x08, c.tip);
                 if (c.gate != 0) Set(r, 0x0C, c.gate);
+                if (c.arm) { Set(r, 0x08, c.boom); Set(r, 0x0C, c.bucket); Set(r, 0x18, c.slew); Set(r, 0x1C, c.stick); }      // the same places in both builds: src/game/digger.cpp has them checked
             }
             if (engine && i < engines && engines <= 4096) At<uint8_t>(engine + i) = 1;
             break;
@@ -62,6 +72,7 @@ static bool WriteSafely(uintptr_t site) { __try { Write(site); return true; } __
 static void Step(uintptr_t site) {
     orig_control(site);
     if (!drives) return;
+    if (after_input) after_input(site);
     const std::lock_guard<std::mutex> l(lock);
     if (WriteSafely(site)) return;
     drives = false;
@@ -76,18 +87,17 @@ void Drive(uintptr_t m, const Control& c) {
     for (Want& w : wants) if (!to && (!w.m || now - w.at > HOLDS)) to = &w;
     if (!to) return;
     to->m = m; to->c = c; to->at = now;
-    for (float* v : { &to->c.gas, &to->c.steer, &to->c.brake, &to->c.tip, &to->c.gate }) *v = std::isfinite(*v) ? std::clamp(*v, -1.f, 1.f) : 0;
+    for (float* v : { &to->c.gas, &to->c.steer, &to->c.brake, &to->c.tip, &to->c.gate, &to->c.slew, &to->c.boom, &to->c.stick, &to->c.bucket, &to->c.more[0].v, &to->c.more[1].v, &to->c.more[2].v, &to->c.more[3].v }) *v = std::isfinite(*v) ? std::clamp(*v, -1.f, 1.f) : 0;
 }
 bool Drives() { return drives; }
 static int ChannelBody(uintptr_t m, const char* name, size_t len) {
-    constexpr size_t ROW = 0xF8, CHANNEL = 0xD0;
     const uintptr_t spec = At<uintptr_t>(m + B->spec);
     const uintptr_t rows = At<uintptr_t>(spec + B->spec_levers);
     const uint64_t n = At<uint64_t>(spec + B->spec_levers + 8);
     if (!rows || n > 64) return -1;
     for (uint64_t i = 0; i < n; i++) {
-        const Text& t = At<Text>(rows + i * ROW);
-        if (t.n == len && !memcmp(t.p, name, len)) { const int c = At<int>(rows + i * ROW + CHANNEL); return c >= 0 && (size_t)c < CHANNELS ? c : -1; }
+        const Text& t = At<Text>(rows + i * B->lever_size);
+        if (t.n == len && !memcmp(t.p, name, len)) return i < CHANNELS ? (int)i : -1;                         // the game hands them over by their place in the file. The number at 0xD0 is that of the panel one is on
     }
     return -1;
 }
@@ -106,7 +116,7 @@ bool Init(const MLApi* api, const char* name, void (*on_frame)(uintptr_t)) {
         { "load model", B->load_model }, { "alloc", B->alloc }, { "release", B->release }, { "frame", B->frame_fn }, { "input", B->control_fn } };
     for (const auto& a : all) if (!Matches(ml->game, a.r)) { ml->Log(mod, "off: the game's %s routine is not what was expected", a.what); B = nullptr; return false; }
     if (!ml->HookCall(mod, B->control.site, B->control.target, (void*)&Step, (void**)&orig_control)
-        || !ml->HookCall(mod, B->frame.site, B->frame.target, (void*)&Frame, (void**)&orig_frame)) { ml->Log(mod, "off: a call of the game could not be hooked"); B = nullptr; return false; }
+        || !ml->HookCall(mod, B->frame.site, B->frame.target, B->frame_gives ? (void*)&FrameGives : (void*)&Frame, &orig_frame)) { ml->Log(mod, "off: a call of the game could not be hooked"); B = nullptr; return false; }
     drives = true;
     return true;
 }
@@ -118,9 +128,18 @@ static bool Read(uintptr_t at, char* out, int n) {
     memcpy(out, t.p, (size_t)t.n); out[t.n] = 0;
     return true;
 }
+static bool ReadName(uintptr_t at, char* out, int n) {
+    if (!B->plain_names) return Read(at, out, n);
+    const char* p = At<const char*>(at);
+    const size_t k = p ? strnlen(p, (size_t)n) : 0;
+    *out = 0;
+    if (!k || k >= (size_t)n) return false;
+    memcpy(out, p, k); out[k] = 0;
+    return true;
+}
 bool SiteFiles(uintptr_t site, char* file, char* save, char* name, int nf, int ns, int nn) {
     if (!B) return false;
-    __try { Read(site + B->site_name, name, nn); Read(site + B->site_save, save, ns); return Read(site + B->site_file, file, nf) && !strstr(file, "/data/ui/"); } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    __try { Read(site + B->site_name, name, nn); ReadName(site + B->site_save, save, ns); return ReadName(site + B->site_file, file, nf) && !strstr(file, "/data/ui/"); } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 // ---- drawing
@@ -144,8 +163,8 @@ struct Range { int32_t part; uint8_t material, rest[0x27]; };
 static_assert(sizeof(Range) == 0x2C);
 static uintptr_t ModelAt(uintptr_t site, int i) {                  // the models sit two to a block in a std::deque
     const uintptr_t d = site + B->models, first = At<uintptr_t>(d + 8), cur = At<uintptr_t>(d);
-    const int64_t n = int64_t(cur - first) / 0xC0 + i;
-    return At<uintptr_t>(At<uintptr_t>(d + 0x18) + (n >> 1) * 8) + (n & 1) * 0xC0;
+    const int64_t n = int64_t(cur - first) / B->model_size + i;
+    return At<uintptr_t>(At<uintptr_t>(d + 0x18) + (n >> 1) * 8) + (n & 1) * B->model_size;
 }
 static void Append(uintptr_t site, const Item& it) {
     uintptr_t& list = At<uintptr_t>(site + B->items);

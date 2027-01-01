@@ -1,4 +1,5 @@
 #include "pilot.h"
+#include "trail.h"
 
 namespace road {
 constexpr double PINNED = 45;                                      // s in one place, whatever it is doing there
@@ -31,7 +32,7 @@ Answer Think(const Question& q, Land land, const std::vector<Box>& boxes, const 
     return a;
 }
 void Pilot::Start(int id, const Truck& t, const Goal& g, double most) {
-    who = id; truck = t; goal = g; fast = most; state = ASK; tries = 0; also.clear(); why.clear(); far_x = far_z = 1e9; stood = 0; pin_x = 1e9; pinned = 0;
+    who = id; truck = t; goal = g; fast = most; state = ASK; tries = 0; leads = asked = false; also.clear(); why.clear(); far_x = far_z = 1e9; stood = 0; pin_x = 1e9; pinned = 0;
 }
 Pilot::Now Pilot::Step(double dt, const State& s, const Around& a, Guide& guide, Input* out) {
     *out = { 0, 0, 1 };
@@ -44,8 +45,9 @@ Pilot::Now Pilot::Step(double dt, const State& s, const Around& a, Guide& guide,
         if (std::hypot(s.x - far_x, s.z - far_z) > 25) { tries = 0; far_x = s.x; far_z = s.z; }      // it got on since: count anew
         if (++tries > TRIES) { state = IDLE; if (why.empty()) why = "it got stuck"; return FAILED; }
         Question q;
-        q.truck = truck; q.from = { s.x, s.z, s.yaw }; q.goal = goal; q.also = also;
+        q.truck = truck; q.from = { s.x, s.z, s.yaw, s.tow }; q.goal = goal; q.also = also;
         guide.Ask(who, q);
+        leads = asked = false;
         state = ASKED;
         return GOING;
     }
@@ -71,11 +73,25 @@ Pilot::Now Pilot::Step(double dt, const State& s, const Around& a, Guide& guide,
         state = ASK;
         return GOING;
     }
+    if (asked) {
+        Answer r;
+        asked_for += dt;
+        if (guide.Told(who, &r)) {
+            asked = false; takes += (asked_for - takes) * .5;
+            if (r.ok) { kept.insert(kept.end(), r.route.begin() + 1, r.route.end()); driver.Onto(std::move(kept), s); }      // else it goes on by the old one, and asks again at its end
+        }
+    } else if (leads && driver.Ahead(std::max(4., std::fabs(s.speed) * (1.5 * takes + .5) + 2), &kept)) {
+        Question q;
+        q.truck = truck; q.from = { kept.back().x, kept.back().z, kept.back().yaw, truck.trail.arm > 0 ? Swung(truck, s.tow, kept) : NAN }; q.goal = goal; q.also = also;
+        guide.Ask(who, q);
+        leads = false; asked = true; asked_for = 0;
+    }
     const Driver::Now n = driver.Step(dt, s, a, out);
     if (n == Driver::THERE) {
         Goal g = goal;
         g.to += 6;                                                 // a way that ends a little short is still there
-        if (Reached(g, truck, s.x, s.z, s.yaw)) { state = IDLE; return THERE; }
+        if (g.beside) g.from = std::max(0., g.from - 1.5);
+        if (Reached(g, truck, s.x, s.z, s.yaw, s.tow) || (g.edge && truck.trail.arm > 0)) { state = IDLE; return THERE; }
         state = ASK;
         return GOING;
     }
@@ -91,6 +107,7 @@ Pilot::Now Pilot::Step(double dt, const State& s, const Around& a, Guide& guide,
     // stuck: a few meters the other way, then look again. What held it is taken to be right before it
     const double sn = std::sin(s.yaw), cs = std::cos(s.yaw), way = was_back ? 1 : -1, end = was_back ? -truck.tail - .5 : truck.nose + .5;
     also.push_back({ s.x + sn * end, s.z + cs * end, s.yaw, { -1, 1, -.4f, .4f } });
+    if (truck.trail.arm > 0) { why = "it got stuck"; state = ASK; return GOING; }      // nobody backs up with a trailer: another way forward, or none
     Route r;
     for (int i = 0; i <= 5; i++) r.push_back({ s.x + sn * way * i, s.z + cs * way * i, s.yaw, !was_back });
     why = "it got stuck";

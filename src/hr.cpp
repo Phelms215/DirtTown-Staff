@@ -2,8 +2,10 @@
 #include "core.h"
 #include "depot.h"
 #include "keep.h"
+#include "names.h"
 #include "routes.h"
 #include "work/crew.h"
+#include "work/pick.h"
 #include <algorithm>
 #include <cstdio>
 #include <random>
@@ -25,6 +27,7 @@ void Load(const base::Data& d) {
     }
 }
 int Hired() { return (int)crew.Hired().size(); }
+std::string Name(uint32_t p) { const work::Person* w = crew.Find(p); return w ? w->name : "Your worker"; }
 static bool Pay(const std::string& id, double dollars, const std::string& why) { return Founded() && eco->Pay(id.c_str(), -dollars, why.c_str()) != 0; }
 static bool Busy(uint32_t p) { return depot::Works(p) || routes::Works(p); }
 static void Idle(uint32_t p) { depot::Stop(p); routes::Stop_(p); }
@@ -69,14 +72,83 @@ static void Deliveries(uintptr_t site, const EconomyPage* p) {
     Spot(site, p, depot::GATE, "the nearest edge with a way to it");
     if (p->Button("Send a test delivery, free", 0)) { std::string why; p->Say(depot::Test(&why) ? "It is on its way to the green flag" : why.c_str()); }
 }
+// ---- work with any machine
+static uint32_t given = 0;                                         // who is being told what to do
+static size_t which = 0;                                           // with the how manieth machine
+static void Work(uintptr_t site, const EconomyPage* p, const work::Person& w) {
+    const std::vector<depot::Free> all = depot::MachinesNear(site);
+    if (all.empty()) p->Text("There is no free machine here that can be driven.");
+    else {
+        which %= all.size();
+        const depot::Free m = all[which];
+        char s[128]; snprintf(s, sizeof s, "%s, %.0f m from here", m.title.c_str(), m.away);
+        p->Row("With", s);
+        if (all.size() > 1 && p->Button("Another machine", 0)) which++;
+        for (const depot::Offer& o : depot::Offers(site, m)) if (p->Button(o.text.c_str(), 0)) {
+            std::string why;
+            if (o.turn) o.turn();
+            else if (depot::Give(site, w.id, w.skill, m, o, &why)) { given = 0; p->Say((w.name + " takes the " + m.title).c_str()); }
+            else p->Say(why.c_str());
+        }
+        if (!depot::Place(depot::DROP).set) p->Text("Put down a flag to send them there.");
+    }
+    const std::vector<depot::Offer> foot = depot::Offers(site, {});
+    if (!foot.empty()) p->Row("On foot", "");
+    for (const depot::Offer& o : foot) if (p->Button((o.text + "##foot").c_str(), 0)) {
+        std::string why;
+        if (o.turn) o.turn(); else if (depot::Give(site, w.id, w.skill, {}, o, &why)) { given = 0; p->Say((w.name + " is on it").c_str()); } else p->Say(why.c_str());
+    }
+    if (p->Button("Nothing for now", 0)) given = 0;
+}
+static work::Picker pick;
+bool Quick(uintptr_t site) {
+    static uint32_t person = 0; static int skill = 1; static depot::Free with; static bool any = false; static uintptr_t on = 0;
+    struct Line { std::string text; uint32_t stop; depot::Offer offer; bool foot = false; std::string who = {}; };      // who: told to someone at work
+    std::vector<Line> lines;
+    if (on != site) { on = site; pick = {}; }
+    const bool down = Founded() && ml->KeyHeld(MOD, "worker key") != 0;
+    const auto fill = [&] {
+        for (const work::Person& w : crew.Hired()) for (depot::Offer& o : depot::Asks(w.id)) lines.push_back({ o.text, 0, std::move(o), false, w.name });      // first: one is waiting for it
+        if (any) for (depot::Offer& o : depot::Offers(site, with)) lines.push_back({ o.text, 0, std::move(o) });
+        if (person) for (depot::Offer& o : depot::Offers(site, {})) lines.push_back({ "On foot: " + o.text, 0, std::move(o), true });
+        for (const work::Person& w : crew.Hired()) if (depot::Works(w.id)) lines.push_back({ "Stop " + w.name + ". " + depot::Doing(w.id), w.id, {} });
+    };
+    if (pick.open) fill();
+    const size_t at = pick.at;
+    const work::Picker::Now now = pick.Step(DT, down, lines.size());
+    if (now == work::Picker::OPENED) {
+        person = 0; any = false;
+        for (const work::Person& w : crew.Hired()) if (!person && w.learns <= 0 && depot::Doing(w.id).empty() && !routes::Has(w.id)) { person = w.id; skill = w.skill; }
+        if (const auto all = depot::MachinesNear(site); person && !all.empty()) { with = all[0]; any = true; }
+        fill();
+        if (lines.empty()) { pick = {}; pick.Step(0, down, 0); pick.open = false; Say(crew.Hired().empty() ? "You have no workers. Hire one on LinkedDig" : person ? "There is no free machine here that can be driven" : "All your workers are in training"); return false; }
+    }
+    if (now == work::Picker::TAKEN && at < lines.size()) {
+        const Line& l = lines[at]; const work::Person* w = crew.Find(l.stop ? l.stop : person); std::string why;
+        if (l.stop) { Idle(l.stop); if (w) Say(w->name + " stops"); }
+        else if (l.offer.turn) { l.offer.turn(); if (l.who.empty()) { pick.open = true; pick.at = at; } }
+        else if (w && depot::Give(site, person, skill, l.foot ? depot::Free{} : with, l.offer, &why)) Say(w->name + (l.foot ? " is on it" : " takes the " + with.title));
+        else Say(w ? why : "They do not work for you any more");
+    }
+    if (!pick.open || pick.at >= lines.size()) return false;
+    const work::Person* w = crew.Find(person);
+    const std::string key = Key("worker key"), hold = "Hold " + key, title = !lines[pick.at].who.empty() ? "Tell " + lines[pick.at].who : lines[pick.at].stop || !w ? "Your workers" : lines[pick.at].foot ? w->name : w->name + ", " + with.title;
+    char n[48]; snprintf(n, sizeof n, "%d of %d", (int)pick.at + 1, (int)lines.size());
+    MLCard c{};
+    c.title = title.c_str(); c.state = lines[pick.at].text.c_str(); c.keys = 2; c.key[0] = key.c_str(); c.what[0] = "Next"; c.key[1] = hold.c_str(); c.what[1] = "Do it"; c.hint = n;
+    ml->Card(&c);
+    return true;
+}
 static void Drivers(uintptr_t site, const EconomyPage* p) {
-    p->Head("Your drivers");
-    if (crew.Hired().empty()) { p->Text("You have no drivers. Hire one below."); return; }
-    p->Text("Drivers take one of your dump trucks round between two flags. You load it, they do the rest. They are paid for the hours they drive, not for waiting without a truck.");
+    p->Head("Your workers");
+    if (p->Button(names::Shown() ? "Names over their heads: on" : "Names over their heads: off", 0)) names::Show(!names::Shown());
+    if (crew.Hired().empty()) { p->Text("You have no workers. Hire one below."); return; }
+    p->Text("They take one of your dump trucks round between two flags: you load it, they do the rest. Or give them something else to do with any machine that can be driven. They are paid for the hours they work, not for standing about.");
     Spot(site, p, depot::LOAD, "not marked yet"); Spot(site, p, depot::TIP, "not marked yet");
     const std::vector<depot::Free> trucks = depot::TrucksNear(site);
     std::vector<routes::Stop> load, tip;
     if (routes::Ready()) routes::Stops(&load, &tip);
+    else if (routes::Off()) p->Text("AutoDump is installed but does not run, so its routes cannot be used. mods\\modloader.log says why. Your drivers go between the two flags.");
     static size_t from = 0, to = 0;                                // which of AutoDump's stations
     if (!load.empty() && !tip.empty()) {
         from %= load.size(); to %= tip.size();
@@ -91,7 +163,7 @@ static void Drivers(uintptr_t site, const EconomyPage* p) {
         char s[160];
         std::string doing = w.learns > 0 ? "" : !depot::Doing(w.id).empty() ? depot::Doing(w.id) : routes::Doing(w.id);
         if (w.learns > 0) { snprintf(s, sizeof s, "in training, %.1f hours to go", w.learns); doing = s; }
-        if (doing.empty()) doing = "has no truck";
+        if (doing.empty()) doing = "has nothing to do";
         snprintf(s, sizeof s, "%s, %s an hour", Stars(w.skill).c_str(), Dollars(w.wage).c_str());
         p->Row(w.name.c_str(), s);
         p->Text(doing.c_str());
@@ -99,12 +171,18 @@ static void Drivers(uintptr_t site, const EconomyPage* p) {
         if (w.learns <= 0) {
             const bool has = !depot::Doing(w.id).empty() || routes::Has(w.id);
             if (has) {
-                if (depot::Works(w.id)) { if (p->Button(("Loaded, off you go" + id).c_str(), 0)) { const char* no = depot::SendOn(w.id); if (*no) p->Say(no); } p->Beside(); }
+                if (depot::Hauls(w.id)) { if (p->Button(("Loaded, off you go" + id).c_str(), 0)) { const char* no = depot::SendOn(w.id); if (*no) p->Say(no); } p->Beside(); }
+                for (const depot::Offer& o : depot::Asks(w.id)) if (p->Button((o.text + id).c_str(), 0)) { o.turn(); break; }
                 if (p->Button(("Stop" + id).c_str(), 0)) Idle(w.id);
                 p->Beside();
-            } else if (!trucks.empty()) {
-                snprintf(s, sizeof s, "Drive the %s, %.0f m from here", trucks[0].title.c_str(), trucks[0].away);
-                if (p->Button((s + id).c_str(), 1)) { if (depot::Start(site, w.id, w.skill, trucks[0].machine, &why)) p->Say((w.name + " takes the truck").c_str()); else p->Say(why.c_str()); }
+            } else if (given == w.id) { Work(site, p, w); continue; }
+            else {
+                if (p->Button(("Give them work" + id).c_str(), 1)) { given = w.id; which = 0; }
+                p->Beside();
+            }
+            if (!has && !trucks.empty()) {
+                snprintf(s, sizeof s, "Haul with the %s, %.0f m from here", trucks[0].title.c_str(), trucks[0].away);
+                if (p->Button((s + id).c_str(), 0)) { if (depot::Start(site, w.id, w.skill, trucks[0].machine, &why)) p->Say((w.name + " takes the truck").c_str()); else p->Say(why.c_str()); }
                 p->Beside();
                 if (!load.empty() && !tip.empty()) { if (p->Button(("The same by AutoDump's route" + id).c_str(), 0)) p->Say(routes::Start(w.id, trucks[0].name, load[from].id, tip[to].id, &why) ? (w.name + " takes the truck").c_str() : why.c_str()); p->Beside(); }
             }

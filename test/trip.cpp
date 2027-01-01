@@ -1,52 +1,8 @@
 #include "../src/work/haul.h"
 #include "../src/work/crew.h"
 #include "check.h"
-#include "yard.h"
-#include <map>
+#include "world.h"
 #include <random>
-using namespace work;
-
-struct World : Yard {
-    road::Land land; std::vector<road::Round> trees; std::vector<road::Box> machines;
-    struct Car { Toy toy; double load = 0, angle = 0, rolls = 0; road::Input in; float up = 0; double tipped_at = 1e9; bool sticks = false; };
-    std::map<Truck, Car> cars; Truck next = 1;
-    std::map<int, road::Question> asked; double delay = .5, clock = 0; std::map<int, double> when;
-    bool full = false, clogged = false, driven = false, person = false, no_room = false; double px = 0, pz = 0, side = 1, shut = 0; int tip_sign = 1;
-    double delivered = 0, given = 0; int refuse = 0, dropped = 0, gives = 0, takes = 0; std::vector<std::string> said; double heap_x = 0, heap_z = 0, heap = 0;
-
-    Truck Make(const Rig& r, const road::Pose& at, std::string* why) override { if (full) { *why = "there are 20 vehicles on the map"; return 0; } Car c; c.toy.truck = r.truck; c.toy.side = side; c.toy.land = &land; c.toy.trees = trees; c.toy.walls = machines; c.toy.s.x = at.x; c.toy.s.z = at.z; c.toy.s.yaw = at.yaw; cars[next] = c; return next++; }
-    bool Take(Truck t) override { takes++; return cars.erase(t) > 0; }
-    bool There(Truck t) override { return cars.count(t) > 0; }
-    bool Look(Truck t, road::State* s) override { *s = cars.at(t).toy.s; return true; }
-    bool Taken(Truck) override { return driven; }
-    road::Around Around(Truck) override { road::Around a; a.boxes = machines; a.person = person; a.px = px; a.pz = pz; return a; }
-    void Drive(Truck t, const Rig&, const road::Input& in) override { cars.at(t).in = in; }
-    void Tip(Truck t, const Rig&, float up, float) override { cars.at(t).up = up * (float)tip_sign; }
-    double Load(Truck t) override { return cars.at(t).load; }
-    bool Fill(Truck t, const std::string&, double m3) override { cars.at(t).load = m3; cars.at(t).rolls = 0; return true; }
-    double Eye(Truck) override { return 50; }
-    bool Free(const Rig&, const road::Pose&) override { return clock > shut; }
-    bool Drop(const Order&, double, double, double) override { if (no_room || refuse-- > 0) return false; dropped++; return true; }
-    void Delivered(const Order&, double m3) override { delivered += m3; }
-    void GiveBack(const Order& o) override { gives++; given += o.left; }
-    Truck Bring(const Order&, const road::Pose& at, Rig* r) override { if (refuse-- > 0) return 0; r->truck = { 1.2, 3, 3, 6, 4, .4, .25 }; dropped++; std::string w; return Make(*r, at, &w); }
-    void Say(const std::string& s) override { said.push_back(s); if (getenv("SAY")) printf("  %.1f %s\n", clock, s.c_str()); }
-    void Ask(int who, const road::Question& q) override { asked[who] = q; when[who] = clock + delay; }
-    bool Told(int who, road::Answer* a) override { if (clock < when[who]) return false; *a = road::Think(asked[who], land, machines, trees); return true; }
-    void Step(double dt) {
-        clock += dt;
-        for (auto& [id, c] : cars) {
-            c.toy.Step(dt, c.in); c.angle = std::clamp(c.angle + c.up * dt * .25, 0., 1.); c.up = 0;
-            if (c.angle > .55 && !clogged) { c.rolls += c.load; c.load = 0; }      // as the game does it: rock that rolls is not in the bed to it
-            if (c.angle < .5) { c.load += c.rolls; c.rolls = 0; }
-            if (c.angle > .55 && c.rolls > 0) {         // the heap grows under the tail and stops it until the truck has moved on
-                const double x = c.toy.s.x - std::sin(c.toy.s.yaw) * c.toy.truck.tail, z = c.toy.s.z - std::cos(c.toy.s.yaw) * c.toy.truck.tail;
-                if (std::hypot(x - heap_x, z - heap_z) > 1) { heap_x = x; heap_z = z; heap = 0; }
-                const double out = std::min(c.rolls, 1.1 * dt); if (heap < 6) { c.rolls -= out; heap += out; }
-            }
-        }
-    }
-};
 static Rig Dumper() { Rig r; r.item = "hauler"; r.brings[LOOSE] = true; r.holds = 10; r.truck = { 1.4, 4, 5, 9, 7, .3, .18 }; return r; }
 static Rig Pickup() { Rig r; r.item = "truck"; r.brings[GOODS] = true; r.truck = { 1, 2.6, 2.6, 6.5, 8, .35, .2 }; return r; }
 static road::Land Plain() { return Flat(130, 130, [](double x, double z) { return (float)(std::sin(x / 20) + std::cos(z / 25)); }); }
@@ -65,9 +21,11 @@ int main() {
         World f; f.land = Plain(); f.full = true; Trip g(1, { 1, "a", "Cement", GOODS, 1, { 10, 5 } }, Pickup(), 0); g.Add({ 2, "b", "Lumber", GOODS, 1, { 10, 5 } }); Run(f, g, 60); CHECK(g.phase == Trip::OVER && f.gives == 2 && f.dropped == 0);
         World n; n.land = Plain(); n.refuse = 9; Trip h(1, { 1, "a", "Cement", GOODS, 1, { 10, 5 } }, Pickup(), 0); h.Add({ 2, "b", "Lumber", GOODS, 1, { 10, 5 } }); Run(n, h, 400); CHECK(h.phase == Trip::OVER && n.gives + n.dropped == 2 && n.dropped >= 1);
     }
-    { // what goes on one truck: not too heavy, for the same place, and nothing that fills a truck by itself
-        CHECK(Together({}, 14).empty()); CHECK(Together({ { .4, 0, 0, false }, { .4, 1, 0, false }, { .4, 60, 0, false }, { 3, 0, 0, true }, { 14, 0, 0, false }, { .2, 0, 3, false } }, 14) == std::vector<size_t>({ 0, 1, 5 }));
-        CHECK(Together({ { 3, 0, 0, true }, { .4, 0, 0, false } }, 14).size() == 1); CHECK(Together(std::vector<Lot>(40, { .4, 0, 0, false }), 14).size() == MOST_ON); CHECK(Together({ { 20, 0, 0, false }, { .4, 0, 0, false } }, 14).size() == 1);
+    { // what goes on one truck: all that is for the same place, and nothing that comes by itself
+        CHECK(Together({}).empty()); CHECK(Together({ { 0, 0, false }, { 1, 0, false }, { 60, 0, false }, { 0, 0, true }, { 0, 0, false }, { 0, 3, false } }) == std::vector<size_t>({ 0, 1, 4, 5 }));
+        CHECK(Together({ { 0, 0, true }, { 0, 0, false } }).size() == 1); CHECK(Together(std::vector<Lot>(64, { 0, 0, false })).size() == 64);
+        World w; w.land = Plain(); Trip t(1, { 1, "a", "Cement", GOODS, 1, { 10, 5 } }, Pickup(), 2); for (uint32_t k = 2; k <= 64; k++) t.Add({ k, "b", "Lumber", GOODS, 1, { 10, 5 } }); Run(w, t, 900);
+        CHECK(t.phase == Trip::OVER && w.dropped == 64 && w.gives == 0 && w.cars.empty() && t.settled);
     }
     { // 24 m3 in a truck that takes 10: three loads. Its lever tips the other way
         World w; w.land = Plain(); w.tip_sign = -1; w.side = -1; Trip t(1, { 8, "gravel", "Gravel", LOOSE, 24, { 10, 5 } }, Dumper(), 0); const double s = Run(w, t, 1500);
@@ -89,6 +47,17 @@ int main() {
         World w; w.land = Plain(); w.refuse = 4; Trip t(1, { 1, "a", "A", GOODS, 1, { 0, 0 } }, Pickup(), 0); Run(w, t, 400); CHECK(w.dropped == 1 && w.gives == 0 && w.cars.empty());
         World m; m.land = Plain(); m.refuse = 4; Trip u(1, { 1, "dozer", "Dozer", MACHINE, 1, { 5, 5 } }, Pickup(), 0); Run(m, u, 400); CHECK(m.dropped == 1 && m.gives == 0 && m.cars.size() == 1);
         World n; n.land = Plain(); n.refuse = 1000; Trip v(1, { 1, "dozer", "Dozer", MACHINE, 1, { 5, 5 } }, Pickup(), 0); Run(n, v, 400); CHECK(v.phase == Trip::OVER && n.dropped == 0 && n.gives == 1 && n.cars.empty());
+    }
+    { // nobody waits for ever: someone stands before it all the time, on the way there and on the way back; and the game does not let go of it at first
+        World w; w.land = Plain(); Trip t(1, { 1, "a", "A", GOODS, 1, { 10, 5 } }, Pickup(), 0);
+        const double s = Run(w, t, 900, [&](double at) { if (at > 8 && !w.cars.empty()) { const auto& c = w.cars.begin()->second.toy.s; w.person = true; w.px = c.x + std::sin(c.yaw) * 4; w.pz = c.z + std::cos(c.yaw) * 4; } });
+        CHECK(t.phase == Trip::OVER && w.cars.empty() && w.dropped + w.gives == 1 && s < 120); printf("someone in the way all the time: %.0f s, set down %d, given back %d\n", s, w.dropped, w.gives);
+        World v; v.land = Plain(); Trip u(1, { 1, "a", "A", GOODS, 1, { 10, 5 } }, Pickup(), 0); double since = -1;
+        const double e = Run(v, u, 900, [&](double at) { if (u.phase == Trip::LEAVING && !v.cars.empty()) { if (since < 0) since = at; const auto& c = v.cars.begin()->second.toy.s; v.person = true; v.px = c.x + std::sin(c.yaw) * 4; v.pz = c.z + std::cos(c.yaw) * 4; } });
+        printf("someone in the way of it leaving: %.0f s, set down %d, given back %d\n", e - since, v.dropped, v.gives);
+        CHECK(u.phase == Trip::OVER && v.cars.empty() && v.dropped == 1 && v.gives == 0 && since > 0 && e - since < 120);      // it backs away from them, again and again
+        World k; k.land = Plain(); k.keeps = 20; Trip x(1, { 1, "a", "A", GOODS, 1, { 10, 5 } }, Pickup(), 0); const double g = Run(k, x, 900);
+        CHECK(x.phase == Trip::OVER && k.cars.empty() && k.takes == 21 && k.dropped == 1 && k.gives == 0); printf("the game keeps it for 20 tries: %.0f s\n", g);
     }
     { // the truck is sold on the way; the player takes it for a while; the order is called off
         World w; w.land = Plain(); Trip t(1, { 1, "gravel", "Gravel", LOOSE, 8, { 0, 0 } }, Dumper(), 0); Run(w, t, 60, [&](double s) { if (s > 12) w.cars.clear(); }); CHECK(t.phase == Trip::OVER); CHECK(w.gives == 1); NEAR(w.given, 8, 1e-6);

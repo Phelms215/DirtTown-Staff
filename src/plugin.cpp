@@ -2,11 +2,21 @@
 #include "core.h"
 #include "../sdk/staff.h"
 #include "depot.h"
+#include "errands.h"
+#include "game/blade.h"
+#include "game/coupling.h"
+#include "game/fitted.h"
 #include "game/game.h"
+#include "game/people.h"
+#include "grading.h"
+#include "guests.h"
 #include "hr.h"
 #include "keep.h"
+#include "names.h"
 #include "off.h"
 #include "routes.h"
+#include "trenches.h"
+#include "work/pick.h"
 #include <cmath>
 #include <cstring>
 
@@ -33,18 +43,25 @@ static const StaffApi API = {
     [](uint32_t id) { depot::Cancel(id); },
     [](uint32_t id, char* out, int n) -> int { for (const depot::Waiting& w : depot::Orders()) if (w.id == id) { Copy(out, n, w.doing); return 1; } Copy(out, n, ""); return 0; },
     [](int which, double at[2]) -> int { if (which < 0 || which >= depot::FLAGS || !at) return 0; const depot::Flag& f = depot::Place((depot::Which)which); at[0] = f.x; at[1] = f.z; return f.set; },
-    []() -> int { return hr::Hired(); }
+    []() -> int { return hr::Hired(); },
+    guests::Know, guests::Worker, guests::GoTo, guests::Going, guests::Halt, guests::Stand, guests::Hold, guests::Leave, guests::People, guests::Say, guests::End
 };
 extern "C" __declspec(dllexport) const StaffApi* StaffGet(int version) { return ready && version >= 1 && version <= STAFF_API ? &API : nullptr; }
 
 static void Keys(uintptr_t site, const double me[3]) {
     if (eco && eco->IsOpen()) return;
-    const struct { const char* key; depot::Which w; } flags[] = { { "delivery flag", depot::DROP }, { "gate flag", depot::GATE }, { "loading flag", depot::LOAD }, { "tipping flag", depot::TIP } };
-    for (const auto& f : flags) if (ml->KeyPressed(MOD, f.key)) depot::SetHere(site, f.w, me);
+    const struct { const char* key; depot::Which w; } flags[] = { { "delivery flag", depot::DROP }, { "spawn flag", depot::GATE }, { "loading flag", depot::LOAD }, { "tipping flag", depot::TIP } };
+    std::vector<std::string> down;                                 // all that went down in this tick
+    bool set[depot::FLAGS] = {};
+    for (const auto& f : flags) if (ml->KeyPressed(MOD, f.key)) { set[f.w] = true; down.push_back(Setting(f.key)); }
+    if (ml->KeyPressed(MOD, "worker key")) down.push_back(Setting("worker key"));
+    for (const auto& f : flags) if (set[f.w] && work::Meant(Setting(f.key), down)) depot::SetHere(site, f.w, me);
     std::string s;
     if (ml->KeyPressed(MOD, "test delivery")) { if (depot::Test(&s)) Say("A test delivery is on its way. It costs nothing"); else Say(s); }
     if (ml->KeyPressed(MOD, "stop all trucks")) { depot::CancelAll(); Say("All deliveries are called off, and the drivers stop"); }
-    const bool load = ml->KeyPressed(MOD, "load up") != 0;
+    if (ml->KeyPressed(MOD, "names key")) { names::Show(!names::Shown()); Say(names::Shown() ? "Workers near you have their names over their heads" : "The workers' names are off"); down.push_back(Setting("names key")); }
+    const bool load = ml->KeyPressed(MOD, "load up") != 0 && work::Meant(Setting("load up"), down);
+    if (hr::Quick(site)) return;
     if (!depot::CanLoadUp(me, &s)) return;
     if (load) { depot::LoadUp(site, me); return; }
     const std::string key = Key("load up");
@@ -60,11 +77,19 @@ static void TickBody(uintptr_t site) {
         if (eco) { depot::Join(); hr::Join(); }
         ml->Log(MOD, "%s", !eco ? "Economy is not here: only test deliveries and those of other mods" : Carries() ? "brings what the company orders" : "this Economy does not hand over its deliveries yet: test deliveries and hired drivers only");
     }
+    static bool quiet = false;                                     // closed, as others play along
+    static std::string map;
+    bool other = site != open_site;
+    if (site && !other && ticks % 30 == 7) {                       // another map may lie where the last one was
+        char file[1024] = "", save[1024] = "", title[256] = "";
+        if (game::SiteFiles(site, file, save, title, sizeof file, sizeof save, sizeof title) && *file) { other = !map.empty() && map != file; map = file; }
+    }
+    if (other) { if (open_site) { keep::Close(); routes::Close(); } open_site = site; ticks = 0; quiet = false; map.clear(); if (site) depot::Open(site); else depot::Close(); }
     if (!site) return;
-    if (site != open_site) { if (open_site) { keep::Close(); routes::Close(); } open_site = site; ticks = 0; depot::Open(site); }
     ticks++;
     shared = ml->Session(nullptr) != 0;
-    if (shared) { static bool said = false; if (!said) { said = true; Say("Staff does nothing in multiplayer"); depot::Close(); } return; }
+    if (shared) { static bool said = false; if (!said) { said = true; Say("Staff does nothing in multiplayer"); } if (!quiet) { quiet = true; keep::Close(); depot::Close(); } return; }
+    if (quiet) return;                                             // alone again: from the next map on
     if (ticks == 60) keep::Open(site);                             // by now a new map has its names
     double me[3];
     if (!ml->PlayerPos(site, me)) return;
@@ -74,7 +99,10 @@ static void TickBody(uintptr_t site) {
     keep::Tick(site);
 }
 static void Tick(uintptr_t site) { TickBody(site); }
-static void Draw(uintptr_t site) { if (site == open_site && !shared && ticks > 60) depot::Draw(site); }
+static bool Ours(uintptr_t site) { return site && site == open_site && !shared && ticks > 60; }
+static void People(uintptr_t site) { if (Ours(site)) guests::InPicture(site); }
+static void Frame(uintptr_t site) { if (Ours(site)) names::Frame(site); }
+static void Draw(uintptr_t site) { if (site == open_site && !shared && ticks > 60) { depot::Draw(site); guests::Draw(site); } }
 
 BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID) {
     if (why != DLL_PROCESS_ATTACH) return TRUE;
@@ -90,9 +118,17 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID) {
     for (char* c = u; *c; c++) if (*c == '\\') *c = '/';
     folder = u;
     if (!game::Init(ml, MOD, &Draw)) { off::Say(ml, MOD, "Staff", FindBuild(ml->game_id) != nullptr); return TRUE; }
+    people::Init(ml, MOD, &People);
+    game::InitCoupling(ml, MOD);
     depot::Init(folder);
+    errands::Join();
+    fitted::Init(ml, MOD);
+    trenches::Join();
+    if (blade::Init(ml, MOD)) grading::Join();
+    guests::Join([] { return open_site != 0 && !shared; });
     keep::Join();
     ready = ml->Subscribe(MOD, ML_TICK, (void*)&Tick) != 0;
+    ml->Subscribe(MOD, ML_FRAME, (void*)&Frame);
     ml->Log(MOD, ready ? "ready" : "off: the loader does not call it");
     return TRUE;
 }

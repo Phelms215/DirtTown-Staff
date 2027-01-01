@@ -4,7 +4,7 @@
 
 namespace road {
 struct Input { float gas = 0, steer = 0, brake = 0; };             // -1 to 1; gas below 0 backs up; brake 0 to 1
-struct State { double x = 0, z = 0, yaw = 0, speed = 0, up = 1; };  // speed: m/s to where the nose points. up: 1 upright, 0 on its side
+struct State { double x = 0, z = 0, yaw = 0, speed = 0, up = 1, tow = NAN; };  // speed: m/s to where the nose points. up: 1 upright, 0 on its side
 struct Around {                                                    // what stands or goes about, without the truck itself
     std::vector<Box> boxes;
     bool person = false; double px = 0, pz = 0;                    // the player on foot
@@ -16,6 +16,10 @@ public:
     enum Now { DRIVING, WAITING, THERE, NEW_ROUTE, STUCK };        // NEW_ROUTE: something is in the way for good, or it got off the way. STUCK: it does not move
     enum Why { NOTHING, PERSON, MACHINE };
     void Go(Route route, const Truck& truck, double fast);         // fast: at most, m/s
+    void Most(double v) { fast = v < truck.fast ? v : truck.fast; }      // at most, from now on
+    // The way changes while it drives. Ahead: the piece it goes on with for so many meters, from where it is. false: it is about to turn back, or has none
+    bool Ahead(double m, Route* out) const;
+    void Onto(Route route, const State& s);                        // a way that begins with that piece. It drives on without a stop
     void Halt();                                                   // stand still until the next Go
     Now Step(double dt, const State& s, const Around& a, Input* out);
     Why waits_for = NOTHING;

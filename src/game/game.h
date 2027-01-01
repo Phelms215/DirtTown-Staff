@@ -34,9 +34,15 @@ std::vector<std::string> Catalog();                                // all the ga
 
 // Driving one nobody sits in. What is asked for holds for a moment only: ask in every tick
 enum { OWN_WHEELS, OWN_TRACKS, NAMED };                            // OWN: the game's own machines. NAMED: made from an item's file, its controls go by their names there
-struct Control { int kind = OWN_WHEELS; float gas = 0, steer = 0, brake = 1, tip = 0, gate = 0; int at[5] = { -1, -1, -1, -1, -1 }; };     // at: NAMED, the numbers of its controls: gas, steer, brake, tip, tailgate
+struct Control { int kind = OWN_WHEELS; float gas = 0, steer = 0, brake = 1, tip = 0, gate = 0; int at[5] = { -1, -1, -1, -1, -1 };
+    int couple = -1; float join = 0;                               // NAMED: the control it takes and lets go of a trailer with, and how far it is pressed
+    bool arm = false; float slew = 0, boom = 0, stick = 0, bucket = 0;      // an excavator's arm: + is right, up, in, curled. at: NAMED, the numbers of its controls: gas, steer, brake, tip, tailgate
+    float way[5] = { 1, 1, 1, 1, 1 }; bool sides = false; struct { int at = -1; float v = 0; } more[4]; };      // NAMED too. way: -1, that control goes the other way round. sides: gas and steer are the levers of the left and the right track. more: the arm's controls
 int ControlOf(uintptr_t machine, const std::string& name);         // the number of a control by its name, or -1
 void Drive(uintptr_t machine, const Control& c);
+void Press(uintptr_t machine, int control);                        // a button, for one step of the game
+void SetControl(uint8_t* record, int control, float v);            // of a machine's input record, in AfterInput
+void AfterInput(void (*fn)(uintptr_t site));                       // for game/blade.cpp: called in each step of the game, when the levers were read and before the machines move
 bool Drives();                                                     // false: the game would not take it, and the log says why
 
 // beds

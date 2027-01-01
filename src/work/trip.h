@@ -2,7 +2,9 @@
 // order). Here it is only carried, and of each part of it exactly one thing happens: it is put down at the flag, or it is given back.
 #pragma once
 #include "../road/pilot.h"
+#include "arm.h"
 #include "rigs.h"
+#include <memory>
 
 namespace work {
 struct Order {
@@ -12,10 +14,9 @@ struct Order {
     double left = 1;                                               // m3 still to come, for loose material
     double at[2] = {};                                             // where it is to go
 };
-// Goods that were ordered together come together. Which of those that wait go along with the first one, itself among them: as much as one truck takes
-struct Lot { double tons, x, z; bool alone; };                     // alone: a trailer, or another thing that fills a truck
-constexpr size_t MOST_ON = 16;                                     // things on one truck, however light
-std::vector<size_t> Together(const std::vector<Lot>& waits, double tons);
+// What was ordered together comes together, however much it is. Which of those that wait go along with the first one, itself among them
+struct Lot { double x, z; bool alone; };                           // alone: loose material, or a machine that drives in by itself
+std::vector<size_t> Together(const std::vector<Lot>& waits);
 using Truck = uint64_t;                                            // which machine. 0: none
 
 // What a delivery asks of the game. test/trip.cpp has one that is made up
@@ -26,9 +27,13 @@ struct Yard : road::Guide {
     virtual bool There(Truck t) = 0;
     virtual bool Look(Truck t, road::State* s) = 0;
     virtual bool Taken(Truck t) = 0;                               // someone sits in it
+    struct Player { double x = 0, z = 0; bool foot = true; };
+    virtual bool Where(Player*) { return false; }                  // where the player is, on foot or in a machine
     virtual road::Around Around(Truck t) = 0;
     virtual void Drive(Truck t, const Rig& rig, const road::Input& in) = 0;
     virtual void Tip(Truck t, const Rig& rig, float up, float gate) = 0;      // -1 to 1, held as long as it is asked for
+    virtual int Hitched(Truck) { return 1; }                       // with a lowboy: 0 not yet, 1 yes, -1 it does not take it, or lost it
+    virtual bool Trailer(Truck, const Rig&, road::Trail*) { return false; }      // what hangs on it now, whoever hitched it
     virtual double Load(Truck t) = 0;                              // m3 in its bed. Below 0: it has none
     virtual bool Fill(Truck t, const std::string& material, double m3) = 0;      // in place of what is in it
     virtual double Eye(Truck t) = 0;                               // m from the player to it
@@ -38,6 +43,13 @@ struct Yard : road::Guide {
     virtual void GiveBack(const Order& o) = 0;                     // what is left of it comes without a truck
     virtual Truck Bring(const Order& o, const road::Pose& at, Rig* rig) = 0;      // a machine that was ordered, put down at the edge of the map: from then on it is delivered. 0: it was not
     virtual void Say(const std::string& text) = 0;
+    // ---- digging with an excavator (work::Digger). Only a game that can do it says more than this
+    virtual bool ArmOf(Truck, ArmNow*, std::string*) { return false; }      // the text: why not
+    virtual void Work(Truck, const Rig&, const Levers&) {}         // held as long as it is asked for
+    virtual double Ground(double, double) { return NAN; }          // as it is now
+    virtual std::string Stuff(double, double) { return ""; }       // what lies on top there: "granite"
+    virtual bool Marked(const std::vector<Mark>&) { return true; }  // these grade sticks still stand like that
+    virtual std::vector<road::Round> Trunks(double, double, double) { return {}; }      // trees and rocks no farther than that from a place
 };
 
 // Emptying a bed on the spot, the same for deliveries and for hired drivers
@@ -69,6 +81,7 @@ public:
     Truck truck = 0;
     double carries = 0;                                            // m3 in the bed that belong to the order; for goods 1 while they are on it
     bool settled = false;                                          // nothing of the order is left to do
+    bool again = false;                                            // OVER before anything came of it: no lowboy brings this one. The order is as it was, and comes in another way
     std::string Doing() const;                                     // for the player
     road::Pilot pilot;
     const int who;
@@ -76,11 +89,14 @@ private:
     void Settle(Yard& yard, const std::string& why);               // gives back what is left
     void Leave(Yard& yard);
     void End(Yard& yard);
+    void Without(Yard& yard, const std::string& why);              // no lowboy
+    bool Late(double dt, const road::State& s);                    // it has not got on for a minute, or this way takes it far too long
     road::Goal Goal() const;
     void NextOne();
     Order order; std::vector<Order> more; Rig rig; int brought = 0; std::string first;
     double wait = 0, clock = 0, gone_all = 0; int fills = 0;
-    bool gate_marked = false, asked = false, known = false, own = false, waits = false; int tries = 0; double gate_x = 0, gate_z = 0;      // known: where it comes in. own: it is a machine that was ordered, and stays
+    double still = 0, under_way = 0, at_x = 1e9, at_z = 0, ask = 0;      // s in one place; s of this way there or back; where that place is; s until it is asked again to go off the map
+    bool hitched = false; bool gate_marked = false, asked = false, known = false, own = false, waits = false; int tries = 0; double gate_x = 0, gate_z = 0;      // known: where it comes in. own: it is a machine that was ordered, and stays
     road::Pose gate;
     Tipper tipper;
 };

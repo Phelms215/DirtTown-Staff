@@ -1,4 +1,5 @@
 #include "drive.h"
+#include "trail.h"
 #include <algorithm>
 
 namespace road {
@@ -8,6 +9,27 @@ void Driver::Go(Route route, const Truck& t, double most) {
     if (feel.answer == 0) feel.answer = 1 / t.turn;
 }
 void Driver::Halt() { way.clear(); sum = 0; waited = 0; waits_for = NOTHING; }
+bool Driver::Ahead(double m, Route* out) const {
+    out->clear();
+    if (way.size() < 2 || at + 1 >= way.size() || way[at + 1].back) return false;
+    const Spot &p = way[at], &q = way[at + 1];
+    const double d = std::max(.01, std::hypot(q.x - p.x, q.z - p.z)), f = std::clamp(part / d, 0., 1.);
+    out->push_back({ p.x + (q.x - p.x) * f, p.z + (q.z - p.z) * f, p.yaw + Turned(q.yaw - p.yaw) * f, false });
+    double got = d * (1 - f);
+    out->push_back(q);
+    for (size_t i = at + 2; i < way.size() && !way[i].back && got < m; i++) { got += std::hypot(way[i].x - way[i - 1].x, way[i].z - way[i - 1].z); out->push_back(way[i]); }
+    return true;
+}
+void Driver::Onto(Route route, const State& s) {
+    way = std::move(route); at = 0; part = 0;
+    double off = 1e9, went = 0;
+    for (size_t i = 0; i + 1 < way.size() && !way[i + 1].back && went < 60; i++) {      // where it is on it by now
+        const double dx = way[i + 1].x - way[i].x, dz = way[i + 1].z - way[i].z, d = std::max(.01, std::hypot(dx, dz)), f = std::clamp(((s.x - way[i].x) * dx + (s.z - way[i].z) * dz) / (d * d), 0., 1.);
+        const double away = std::hypot(way[i].x + dx * f - s.x, way[i].z + dz * f - s.z);
+        if (away < off - 1e-6) { off = away; at = i; part = f * d; }
+        went += d;
+    }
+}
 double Driver::Left() const {
     if (way.size() < 2 || at + 1 >= way.size()) return 0;
     double d = -part;
@@ -57,6 +79,11 @@ double Driver::Hint(const State& s, const Around& a) const {
             if (hit(x, z)) return gone + std::min(u, d) - from;
         }
         gone += d - from;
+    }
+    if (truck.trail.arm > 0 && !back && at + 1 < way.size()) {     // and what the trailer cuts in to
+        Route on{ { s.x, s.z, s.yaw, false } }; double d = -part;
+        for (size_t i = at + 1; i < way.size() && d < sight; i++) { on.push_back(way[i]); d += std::hypot(way[i].x - way[i - 1].x, way[i].z - way[i - 1].z); }
+        if (const double c = Cuts(truck, s.tow, on, a.boxes, a.person, a.px, a.pz); c >= 0) return c;
     }
     return std::max(gone, 0.) + 100;                               // nothing is in the way
 }
@@ -111,7 +138,8 @@ Driver::Now Driver::Step(double dt, const State& s, const Around& a, Input* out)
     const double want = std::clamp(2 * u / std::max(1., u * u + v * v), -1.3 / truck.turn, 1.3 / truck.turn);
     double steer = want / feel.answer;
     if (std::fabs(s.speed) > .8) steer += .6 * (want - curve) / feel.answer;
-    steer = std::clamp(steer, -1., 1.);
+    const bool feels = truck.trail.arm > 0 && feel.sure < .15;     // it cannot back off when it turned the wrong way: gently, until it knows which way it turns
+    steer = std::clamp(steer, feels ? -.4 : -1., feels ? .4 : 1.);
     held += (steer - held) * std::min(1., dt / .3);                // about as fast as the wheels follow. What Learn compares with
     out->steer = (float)steer;
 
@@ -120,7 +148,7 @@ Driver::Now Driver::Step(double dt, const State& s, const Around& a, Input* out)
     { double d = -part; double bend = std::fabs(want);
       for (size_t i = at; i < last && d < 14; i++) { d += std::hypot(way[i + 1].x - way[i].x, way[i + 1].z - way[i].z); bend = std::max(bend, std::fabs(Turned(way[i + 1].yaw - way[i].yaw)) / std::max(.5, std::hypot(way[i + 1].x - way[i].x, way[i + 1].z - way[i].z))); }
       most = std::min(most, std::sqrt(1.3 / std::max(.01, bend))); }
-    if (feel.sure < .3) most = std::min(most, 2.5);                // it does not know its truck yet
+    if (feel.sure < .3) most = std::min(most, feels ? 1.2 : 2.5);  // it does not know its truck yet
     most = std::min(most, std::max(.6, std::sqrt(2 * SLOWS * .5 * std::max(0., rest - .4))));
     most /= 1 + off;
     const double free_ = Hint(s, a);

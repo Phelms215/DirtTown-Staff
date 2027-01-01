@@ -1,4 +1,5 @@
 #include "route.h"
+#include "trail.h"
 #include <algorithm>
 #include <limits>
 #include <queue>
@@ -10,7 +11,8 @@ constexpr double STEP = 1.6;
 constexpr int WAYS = 36;                                           // how many directions are told apart
 
 double Length(const Route& r) { double d = 0; for (size_t i = 1; i < r.size(); i++) d += std::hypot(r[i].x - r[i - 1].x, r[i].z - r[i - 1].z); return d; }
-bool Reached(const Goal& g, const Truck& t, double x, double z, double yaw) {
+bool Reached(const Goal& g, const Truck& t, double x, double z, double yaw, double tow) {
+    if (g.beside && t.trail.arm > 0) return Alongside(g, t, x, z, yaw, tow);
     if (g.tail) { x -= std::sin(yaw) * t.tail; z -= std::cos(yaw) * t.tail; }
     const double d = std::hypot(x - g.x, z - g.z);
     return d >= g.from && d <= g.to;
@@ -32,6 +34,7 @@ static double Tight(const Ways& w, const Truck& t, const Pose& p) {      // how 
 
 struct Node { Spot at; float g; int from; int8_t bend; };
 Route Find(const Ways& w, const Truck& t, const Pose& from, const Goal& goal, const char** why) {
+    if (t.trail.arm > 0) return FindTrail(w, t, from, goal, why);
     const char* none; if (!why) why = &none;
     *why = "";
     const Land& l = w.land;
@@ -123,11 +126,12 @@ static bool Inward(const Ways& w, const Truck& t, const std::vector<float>& flow
     const double x = l.X(c), z = l.Z(c), yaw = at == c ? 0 : std::atan2(l.X(at) - x, l.Z(at) - z);
     for (int turn = 0; turn < 12; turn++) {
         const double a = yaw + (turn % 2 ? -1 : 1) * ((turn + 1) / 2) * PI / 6;
-        if (Fits(w, t, x, z, a)) { *out = { x, z, Turned(a) }; return true; }
+        if (Fits(w, t, x, z, a) && TrailFits(w, t, x, z, a, a)) { *out = { x, z, Turned(a) }; return true; }
     }
     return false;
 }
-static std::vector<float> Toward(const Ways& w, const Truck& t, double x, double z) {
+static std::vector<float> Toward(const Ways& w, Truck t, double x, double z) {
+    t.half = Wide(t);
     std::vector<int> to;
     const Land& l = w.land;
     for (double r = 0; r <= 14 && to.empty(); r += 2)              // the place itself can be too tight for a truck
@@ -150,7 +154,7 @@ bool Gate(const Ways& w, const Truck& t, double x, double z, Pose* out, const Go
     const std::vector<float> flow = Toward(w, t, x, z);
     // how far each cell is from the edge of the ground, counted in rings
     std::vector<int> ring(l.y.size(), -1), now, next;
-    const int rings = (int)std::ceil((std::max(t.nose, t.tail) + 3) / l.cell);
+    const int rings = (int)std::ceil((std::max(t.nose, Behind(t)) + 3) / l.cell);
     for (int i = 0; i < (int)l.y.size(); i++) {
         const int cx = i % l.w, cz = i / l.w;
         if (l.kind[(size_t)i] == OFF) continue;

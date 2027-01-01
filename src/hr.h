@@ -9,4 +9,6 @@ void Tick(uintptr_t site);                                         // wages, and
 base::Data Save();
 void Load(const base::Data& d);
 int Hired();
+std::string Name(uint32_t person);                                 // "Your worker": not one of the crew
+bool Quick(uintptr_t site);                                        // the worker key and its list. true: its card is shown
 }

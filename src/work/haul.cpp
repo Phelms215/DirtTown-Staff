@@ -2,7 +2,7 @@
 #include <algorithm>
 
 namespace work {
-Haul::Haul(int id, uint32_t p, Truck t, Rig r, double share, const double l[2], const double d[2]) : who(id), person(p), truck(t), load{ l[0], l[1] }, tip{ d[0], d[1] }, pace(share), rig(std::move(r)) {}
+Haul::Haul(int id, uint32_t p, Truck t, Rig r, double share, const double l[2], const double d[2]) : Job(id, p, t, std::move(r), share), load{ l[0], l[1] }, tip{ d[0], d[1] } {}
 void Haul::Begin(Phase p) { phase = p; started = false; clock = quiet = 0; waits = false; }
 const char* Haul::SendOn() {
     if (phase != LOADING) return "The truck is not at the loading flag yet";
